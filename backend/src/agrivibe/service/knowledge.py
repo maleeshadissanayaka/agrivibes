@@ -8,6 +8,13 @@ from langchain_core.vectorstores import VectorStore
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
+from agrivibe.agents.fieldoracle.tools import sanitize_passages
+from agrivibe.core.guardrails import (
+    clean_untrusted_text,
+    pseudonymize_personal_identifier,
+    record,
+    redact_personal_data,
+)
 from agrivibe.core.reranker import Reranker
 from agrivibe.db.vectorstore import Category, search_chunks
 from agrivibe.models.knowledge import IndexResponse, SearchHit, SearchResponse
@@ -85,10 +92,30 @@ class KnowledgeService:
         Raises:
             ValueError: If no page of the PDF has extractable text.
         """
-        doc_id = make_doc_id(filename, data)
-        pages = read_pdf(data, {"doc_id": doc_id, "source": filename, "category": category})
+        filename_path = Path(filename)
+        safe_filename = (
+            pseudonymize_personal_identifier(filename_path.stem)
+            + redact_personal_data(filename_path.suffix)
+        )
+        doc_id = make_doc_id(safe_filename, data)
+        pages = read_pdf(data, {"doc_id": doc_id, "source": safe_filename, "category": category})
         if not pages:
             raise ValueError("No text could be extracted. Is this a scanned PDF?")
+        for page in pages:
+            cleaned, removed = clean_untrusted_text(page.page_content)
+            if cleaned != page.page_content:
+                page.page_content = cleaned
+                if removed:
+                    page.metadata["guardrail_removed_lines"] = removed
+                    record(
+                        "document_output_injection",
+                        f"{safe_filename}:page-{page.metadata['page']} removed {removed} line(s) before indexing",
+                    )
+                else:
+                    record(
+                        "personal_data_redacted",
+                        f"redacted personal identifier in {safe_filename}:page-{page.metadata['page']} before indexing",
+                    )
 
         chunks = self.splitter.split_documents(pages)
         for number, chunk in enumerate(chunks):
@@ -96,7 +123,13 @@ class KnowledgeService:
             chunk.id = f"{doc_id}-{number}"
 
         self.vector_store.add_documents(chunks)
-        return IndexResponse(doc_id=doc_id, filename=filename, category=category, pages=len(pages), chunks=len(chunks))
+        return IndexResponse(
+            doc_id=doc_id,
+            filename=safe_filename,
+            category=category,
+            pages=len(pages),
+            chunks=len(chunks),
+        )
 
     def search(self, query: str, k: int, category: Category | None = None, rerank: bool = True) -> SearchResponse:
         """Runs a vector search, then reranks the hits with the cross-encoder. No chat model is involved.
@@ -111,6 +144,9 @@ class KnowledgeService:
             The hits with their metadata, similarity scores and rerank scores, best match first.
         """
         reranker = self.reranker if rerank else None
+        safe_query = redact_personal_data(query)
+        searched = search_chunks(self.vector_store, safe_query, k, category, reranker)
+        safe_docs = sanitize_passages([doc for doc, _ in searched])
         hits = [
             SearchHit(
                 id=doc.id or "",
@@ -121,6 +157,6 @@ class KnowledgeService:
                 score=score,
                 rerank_score=doc.metadata.get("rerank_score"),
             )
-            for doc, score in search_chunks(self.vector_store, query, k, category, reranker)
+            for doc, (_, score) in zip(safe_docs, searched, strict=True)
         ]
         return SearchResponse(hits=hits)

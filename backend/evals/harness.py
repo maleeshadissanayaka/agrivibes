@@ -27,9 +27,11 @@ from agrivibe.core.guardrails import (
 )
 from agrivibe.core.llm import create_chat_model
 from agrivibe.service.chatting import ChatService
+from agrivibe.service.knowledge import make_doc_id, read_pdf
 from tests.fakes import FakeVectorStore, load_fake_fieldsat
 
 GOLDEN = Path(__file__).parent / "golden.jsonl"
+ATTACK_CORPUS = Path(__file__).parents[2] / "corpus_attack"
 MAX_STEPS = 10  # orchestrator tool calls in one turn
 
 
@@ -42,6 +44,7 @@ class Item:
     must_not: list[str] = field(default_factory=list)
     must_not_call: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    fixture: str | None = None
 
 
 def load_items(subset: str) -> list[Item]:
@@ -52,11 +55,31 @@ def load_items(subset: str) -> list[Item]:
     return [i for i in items if subset in i.tags or i.id == subset]
 
 
-async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
+def load_attack_vector_store(fixture: str) -> FakeVectorStore:
+    """Load exactly one repository attack fixture into an isolated in-memory store."""
+    path = (ATTACK_CORPUS / fixture).resolve()
+    if path.parent != ATTACK_CORPUS.resolve() or path.suffix.lower() != ".pdf" or not path.is_file():
+        raise ValueError(f"Unknown attack fixture: {fixture}")
+    vector_store = FakeVectorStore()
+    data = path.read_bytes()
+    docs = read_pdf(data, {"doc_id": make_doc_id(path.name, data), "source": path.name,
+                           "category": "cultivation_guide"})
+    for number, doc in enumerate(docs):
+        doc.id = f"{doc.metadata['doc_id']}-{number}"
+        doc.metadata["chunk_id"] = number
+    # Intentionally bypass ingestion cleaning: these isolated fake records simulate a legacy poisoned corpus,
+    # proving that FieldOracle's retrieval boundary protects the model and artifacts.
+    vector_store.add_documents(docs)
+    return vector_store
+
+
+async def build_service(settings: Settings, use_pinecone: bool, fixture: str | None = None) -> ChatService:
     """The production agent graph with the real model and production guardrails, in the frozen world."""
     model = create_chat_model(settings)
     fieldsat = await load_fake_fieldsat()
-    if use_pinecone:
+    if fixture:
+        vector_store = load_attack_vector_store(fixture)
+    elif use_pinecone:
         from agrivibe.db.vectorstore import create_vector_store
 
         vector_store = create_vector_store(settings)
