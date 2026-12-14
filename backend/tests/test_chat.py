@@ -8,6 +8,7 @@ from agrivibe.agents.advisory import build_advisory_agent
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.orchestrator import build_orchestrator
+from agrivibe.agents.orchestrator.ask_first import AskFirstMiddleware
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.core.guardrails import advisory_guardrails, orchestrator_guardrails, specialist_guardrails
 from agrivibe.dependencies import get_chat_service
@@ -39,6 +40,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
     names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory"]
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     fieldsat = asyncio.run(load_fake_fieldsat())
+    store = InMemoryStore()
     specialist_guards = specialist_guardrails(settings) if settings else []
     agent = build_orchestrator(
         models["orchestrator"],
@@ -48,10 +50,18 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
         build_fieldoracle_agent(models["knowledge"], vector_store),
         build_advisory_agent(models["advisory"], advisory_guardrails(settings) if settings else []),
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
-        guardrails=orchestrator_guardrails(settings, moderate) if settings else [],
+        store=store,
+        guardrails=[
+            *(orchestrator_guardrails(settings, moderate) if settings else []),
+            AskFirstMiddleware(fieldsat.tools),
+        ],
     )
-    service = ChatService(agent)
+    service = ChatService(
+        agent,
+        store=store,
+        moderate=moderate,
+        guardrails_enabled=bool(settings and settings.guardrails),
+    )
     app.dependency_overrides[get_chat_service] = lambda: service
     return agent, models
 
@@ -83,7 +93,7 @@ def test_field_state_question_calls_two_specialists_in_parallel(client, vector_s
 
     body = chat(client, "Is my Minneriya field stressed?")
 
-    assert body["tools_called"] == ["save_requirements", "ask_farm_context_agent", "ask_weather_agent"]
+    assert body["tools_called"] == ["list_fields", "save_requirements", "ask_farm_context_agent", "ask_weather_agent"]
     assert body["answer"].startswith("Your field got less green")
 
 
@@ -134,20 +144,16 @@ def test_a_failing_specialist_does_not_end_the_chat(client, vector_store):
 
 
 def test_follow_up_keeps_the_conversation(client, vector_store):
-    agent, _ = use_orchestrator(
-        vector_store,
-        orchestrator=[
-            calls(("list_fields", {})),
-            AIMessage(content="Which field? Minneriya Paddy Fields is the one I know."),
-            AIMessage(content="Thanks, I will use SL-PADDY-MINNERIYA."),
-        ],
-    )
+    agent, _ = use_orchestrator(vector_store, **FIELD_STATE)
 
     first = chat(client, "Is my field stressed?")
     second = chat(client, "Minneriya", thread_id=first["thread_id"])
 
-    assert first["tools_called"] == ["list_fields"]
-    assert second["tools_called"] == []
+    assert first["status"] == "needs_clarification"
+    assert first["tools_called"] == []
+    assert second["status"] == "answered"
+    assert second["tools_called"][0] == "list_fields"
+    assert "ask_farm_context_agent" in second["tools_called"]
     messages = agent.get_state({"configurable": {"thread_id": first["thread_id"]}}).values["messages"]
     assert [m.text for m in messages if m.type == "human"] == ["Is my field stressed?", "Minneriya"]
 
@@ -163,8 +169,10 @@ def test_a_specialist_needs_a_saved_field(client, vector_store):
 
     body = chat(client, "Has it rained?")
 
-    # The field comes from the saved requirements, so without one the specialist never runs.
-    assert body["findings"]["weather"]["summary"].startswith("No field is saved yet")
+    assert body["status"] == "needs_clarification"
+    assert "field" in body["answer"].lower()
+    assert body["findings"] == {}
+    assert body["tools_called"] == []
     assert models["weather"].calls == 0
 
 
@@ -253,7 +261,7 @@ def test_a_decision_ends_with_the_advisory_agent(client, vector_store):
         advisory=[AIMessage(content=f"Wait. Heavy rain is expected (weather) and spray washes off [{passage}].")],
     )
 
-    body = chat(client, "Should I spray my Minneriya field this week?")
+    body = chat(client, "Should I spray my Minneriya field for leaf blast this week?")
 
     assert body["tools_called"][-1] == "ask_advisory_agent"
     # return_direct: the Advisory Agent's answer is the reply, with no extra orchestrator turn.

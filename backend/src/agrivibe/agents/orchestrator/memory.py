@@ -9,7 +9,7 @@
 """
 
 from dataclasses import dataclass
-from typing import Annotated, Any, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import ModelRequest, dynamic_prompt
@@ -20,15 +20,26 @@ class FarmerContext:
     """Who is asking. Passed with every run."""
 
     user_id: str
+    security_prechecked: bool = False
 
 
-class Requirements(TypedDict):
-    """What the orchestrator gathered from the farmer before calling a specialist."""
+class Requirements(TypedDict, total=False):
+    """What the orchestrator or intake gate gathered about the farmer's request."""
 
     field_id: str
     crop: str
     problem: str
     timeframe: str
+
+
+class AskFirstState(TypedDict):
+    """The active request and its clarification budget, scoped to one thread."""
+
+    question_type: Literal["knowledge", "field_state", "decision", "unclear"]
+    objective: str
+    clarification_count: int
+    requested_slot: str | None
+    status: Literal["needs_clarification", "answered", "processing"]
 
 
 class Finding(TypedDict):
@@ -55,6 +66,9 @@ class AgriVibeState(AgentState):
     """The orchestrator's state: its messages, plus the shared workflow state."""
 
     requirements: NotRequired[Requirements]
+    ask_first: NotRequired[AskFirstState]
+    response_status: NotRequired[Literal["needs_clarification", "answered"]]
+    intake_tools_called: NotRequired[list[str]]
     findings: Annotated[dict[str, Finding], merge_findings]
 
 
@@ -66,6 +80,9 @@ def remember_the_farm(request: ModelRequest[FarmerContext]) -> str:
     farmer talked about last time.
     """
     prompt = request.system_prompt or ""
+    ask_first = request.state.get("ask_first")
+    if ask_first and ask_first["status"] == "processing" and ask_first["objective"]:
+        prompt += f"\n\nThe farmer's current request is: {ask_first['objective']}"
     store = request.runtime.store
     # Without a store (the orchestrator was built without one) there is nothing to remember.
     saved = store.get(("farmers", request.runtime.context.user_id), "farm") if store else None

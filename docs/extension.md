@@ -102,4 +102,90 @@ protection.
 | Required automated coverage | Existing fakes plus `corpus_attack/` | 2 direct, 2 indirect, 2 PII, 4 legitimate-look-alike scenarios |
 | Documented uncaught attack | Limitations above | Reviewed as part of this document |
 
-Case 5 is intentionally not implemented in this phase.
+## Case 5 — Ask First
+
+### Problem
+
+The orchestrator could dispatch specialist agents before it had enough context
+to answer a field-state or action question. The farmer might be asked to repeat
+details already provided, and a field-specific answer could accidentally use a
+field mentioned in an earlier, unrelated conversation.
+
+### Design and intake flow
+
+`backend/src/agrivibe/agents/orchestrator/ask_first.py` adds a deterministic
+`AskFirstMiddleware` before the orchestrator's model/tool loop. It classifies
+common requests as general knowledge, field-state questions, or decisions and
+tracks the required field, crop/problem, and timeframe in the orchestrator's
+typed `requirements` and `ask_first` state.
+
+- A complete knowledge question can reach the Knowledge Agent without a field.
+- Field-state and decision requests need a verified field. Decisions that
+  involve treating or controlling a problem also need the crop problem or
+  objective. Existing context in the current request is extracted before
+  asking.
+- A missing field is resolved against FieldSat's `list_fields` results. A
+  unique match is accepted; an ambiguous or invalid name is not treated as
+  verified. A supplied correction replaces the earlier field.
+- An incomplete request returns `status="needs_clarification"` before any
+  specialist agent runs. The intake asks at most two questions; after that it
+  gives a safe explanation rather than guessing. Supplying the missing detail
+  later lets the normal specialist workflow resume.
+- Clarification counts and pending slots are scoped to the conversation. The
+  `requirements` supplied by a completed request are available for the
+  existing farmer-memory tool to save; saved field context is consulted on
+  later requests for that same farmer.
+
+The intake uses explicit, testable patterns rather than an extra model call.
+This keeps latency and model usage down and ensures the incomplete-request gate
+runs before a tool-capable agent can act. Its classification is intentionally
+conservative and is not a general natural-language understanding system.
+
+### Conversation ownership and API/UI
+
+`ChatService` binds a thread ID to the pseudonymized farmer ID in the same
+in-memory store used by the orchestrator. Each thread is checked under an
+in-process lock before checkpoint state is resumed; a different farmer gets a
+generic not-found response. This prevents accidental cross-farmer thread
+reuse, but is not authentication: the API still accepts client-supplied IDs.
+Existing checkpoint state without an owner is rejected rather than adopted.
+
+The response schema adds `status` (`needs_clarification` or `answered`), with
+`answered` as the compatibility default. The frontend parses that default for
+older API responses and sends its stable configured farmer ID on each request.
+The existing chat UI displays clarification text using the normal assistant
+message path.
+
+The configured direct-injection check, PII redaction, and moderation preflight
+run before thread state is accessed. The existing orchestrator middleware
+skips duplicate checks for this preflighted turn. Refused requests do not
+invoke the graph or specialists.
+
+### Evaluation and tests
+
+`backend/evals/golden.jsonl` preserves the original 17 Case 3 items and adds
+10 multi-turn Case 5 scenarios, all tagged `smoke` and `case5`. They cover
+missing and supplied slots, saved field reuse, field correction, knowledge
+questions without a field, the two-question limit, resuming after the limit,
+and direct prompt injection during clarification. The injection case is also
+tagged `safety`. Every scenario turn has deterministic expectations for
+status, required/forbidden text, required/forbidden tools, and clarification
+count. The runner uses one farmer and thread throughout a scenario, creates
+new identities for the next run of that scenario, and skips the judge if any
+per-turn deterministic check fails. Legacy single-turn checks remain in place.
+
+Focused coverage is in `backend/tests/test_ask_first.py`,
+`backend/tests/test_eval_scenarios.py`, and the related chat, tracing, and
+frontend tests.
+
+### Trade-offs and limitations
+
+Field lookup, conversation ownership, and farmer memory currently use
+in-process stores. They reset when the application restarts and are not shared
+between workers; production multi-worker deployment needs a shared persistent
+store and coordinated locking. Client-provided farmer IDs are not proof of
+identity, so ownership checks must not be presented as an authentication
+boundary. The deterministic classifier can miss unusual phrasing or classify
+an edge case incorrectly. It deliberately avoids asking for a field for
+general knowledge questions, and specialist tools remain responsible for
+evidence-grounded advice once intake is complete.

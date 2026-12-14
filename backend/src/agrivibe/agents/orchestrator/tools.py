@@ -24,12 +24,16 @@ def brief(task: str, requirements: Requirements | None) -> str:
     """Puts the saved requirements above the task, so every specialist works on the same field."""
     if not requirements:
         return task
-    return (
-        f"Field: {requirements['field_id']} ({requirements['crop']})\n"
-        f"Farmer's problem: {requirements['problem']}\n"
-        f"Time frame: {requirements['timeframe']}\n\n"
-        f"{task}"
-    )
+    details = []
+    if field_id := requirements.get("field_id"):
+        crop = requirements.get("crop")
+        details.append(f"Field: {field_id}" + (f" ({crop})" if crop else ""))
+    if problem := requirements.get("problem"):
+        details.append(f"Farmer's problem: {problem}")
+    if timeframe := requirements.get("timeframe"):
+        details.append(f"Time frame: {timeframe}")
+    context = "\n".join(details)
+    return f"{context}\n\n{task}" if details else task
 
 
 def as_text(finding: Finding) -> str:

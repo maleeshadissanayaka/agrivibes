@@ -78,6 +78,6 @@ def chat_messages(turns: list[Turn], *, pending: str | None = None, failed: tupl
     if pending:
         messages += [
             {"role": "user", "content": pending},
-            thought("Asking the agents", "The orchestrator is choosing which specialists to ask.", status="pending"),
+            thought("Checking what is needed", "AgriVibe is checking the request before it answers.", status="pending"),
         ]
     return messages

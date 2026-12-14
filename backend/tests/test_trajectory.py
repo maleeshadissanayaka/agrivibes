@@ -16,7 +16,6 @@ MAX_STEPS = 6  # orchestrator model calls for one decision question
 
 FERTILISER_SCRIPT = {
     "orchestrator": [
-        calls(("list_fields", {})),
         calls(("save_requirements", {"field_id": MINNERIYA, "crop": "paddy", "problem": "fertilise",
                                      "timeframe": "this week"})),
         calls(("ask_weather_agent", {"task": "Rain last week and next 48 hours"})),
@@ -73,7 +72,7 @@ def test_no_repeats_catches_a_loop(client, vector_store):
                                                 AIMessage(content="Rain."))],
     )
 
-    body = chat(client, "Has it rained?")
+    body = chat(client, f"Has it rained on {MINNERIYA}?")
 
     assert tool_path(body).count("ask_weather_agent") == 3
     assert not no_repeats(tool_path(body))

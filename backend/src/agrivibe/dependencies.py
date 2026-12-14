@@ -19,6 +19,7 @@ from agrivibe.agents.farm_context.prompts import SYSTEM_PROMPT as FARM_PROMPT
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.fieldoracle.prompts import SYSTEM_PROMPT as KNOWLEDGE_PROMPT
 from agrivibe.agents.orchestrator import build_orchestrator
+from agrivibe.agents.orchestrator.ask_first import AskFirstMiddleware
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_PROMPT
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.agents.weather.prompts import SYSTEM_PROMPT as WEATHER_PROMPT
@@ -129,6 +130,11 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     )
     # Both live in process memory, so they reset when the app restarts.
     # In production they would be database-backed (Postgres, Redis).
+    store = InMemoryStore()
+    moderate = (
+        openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
+        if settings.moderation else None
+    )
     orchestrator = build_orchestrator(
         model,
         fieldsat,
@@ -137,15 +143,21 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         knowledge_agent,
         advisory_agent,
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
+        store=store,
         guardrails=[*orchestrator_guardrails(
-            settings,
-            openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
-            if settings.moderation else None,
-        ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
+            settings, moderate,
+        ), AskFirstMiddleware(fieldsat.tools),
+            *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]
-    return ChatService(orchestrator, observability=get_observability(), tags=tags)
+    return ChatService(
+        orchestrator,
+        observability=get_observability(),
+        tags=tags,
+        store=store,
+        moderate=moderate,
+        guardrails_enabled=settings.guardrails,
+    )
 
 
 def get_chat_service(request: Request) -> ChatService:

@@ -31,6 +31,7 @@ class AgriVibeClient:
     def __init__(
         self, base_url: str, timeout: float = TIMEOUT_SECONDS,
         transport: httpx.BaseTransport | None = None, *, lesson2_user_id: str | None = None,
+        farmer_id: str | None = None,
     ):
         """Initializes the client.
 
@@ -40,7 +41,8 @@ class AgriVibeClient:
             transport: Tests pass an httpx.MockTransport here instead of a real network.
         """
         self.http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
-        self.lesson2_user_id = lesson2_user_id
+        self.lesson2_mode = lesson2_user_id is not None or settings.BACKEND_MODE == "lesson2"
+        self.farmer_id = lesson2_user_id or farmer_id or settings.FARMER_ID
 
     def is_up(self) -> bool:
         """Returns True when GET /health answers {"status": "ok"}."""
@@ -51,9 +53,7 @@ class AgriVibeClient:
 
     def chat(self, message: str, thread_id: str | None = None) -> ChatReply:
         """Sends one message to the orchestrator. None starts a new conversation."""
-        body = {"message": message, "thread_id": thread_id}
-        if self.lesson2_user_id is not None:
-            body["user_id"] = self.lesson2_user_id
+        body = {"message": message, "thread_id": thread_id, "user_id": self.farmer_id}
         return read(ChatReply, self._call("POST", "/chat", json=body))
 
     def feedback(self, trace_id: str, positive: bool) -> None:
@@ -62,19 +62,19 @@ class AgriVibeClient:
 
     def list_threads(self) -> list[ThreadSummary]:
         """The farmer's conversations, the most recently used first."""
-        if self.lesson2_user_id is not None:
+        if self.lesson2_mode:
             return []  # The Session 2 backend has no saved-conversation endpoints.
         return read(list[ThreadSummary], self._call("GET", "/threads"))
 
     def get_thread(self, thread_id: str) -> Thread:
         """One conversation with every turn and its evidence."""
-        if self.lesson2_user_id is not None:
+        if self.lesson2_mode:
             raise ConversationNotFound("Lesson 2 conversations cannot be reopened. Start a new one.")
         return read(Thread, self._call("GET", f"/threads/{thread_id}"))
 
     def delete_thread(self, thread_id: str) -> None:
         """Deletes one conversation."""
-        if self.lesson2_user_id is not None:
+        if self.lesson2_mode:
             raise BackendUnavailable("The Lesson 2 backend does not support deleting conversations.")
         self._call("DELETE", f"/threads/{thread_id}")
 
@@ -137,4 +137,5 @@ def read(shape: Any, data: Any) -> Any:
 agrivibe = AgriVibeClient(
     settings.API, timeout=settings.TIMEOUT,
     lesson2_user_id=settings.LESSON2_USER_ID if settings.BACKEND_MODE == "lesson2" else None,
+    farmer_id=settings.FARMER_ID,
 )
