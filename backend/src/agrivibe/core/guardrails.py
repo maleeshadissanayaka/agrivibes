@@ -4,9 +4,9 @@ Chosen from what AgriVibe can do, not from a library's feature list:
 
 | Capability                     | Threat (OWASP LLM Top 10 2025) | Guardrail here                     | Kind          |
 |--------------------------------|--------------------------------|------------------------------------|---------------|
-| Free-text chat                 | LLM01 direct injection, abuse  | InputModeration                    | model-based   |
-| Farmers type phone numbers     | LLM02 sensitive info           | PIIMiddleware + Langfuse mask       | deterministic |
-| Reads FieldSat output          | LLM01 indirect injection       | ToolOutputFence                    | deterministic |
+| Free-text chat                 | LLM01 direct injection, abuse  | DirectInjectionCheck + moderation  | hybrid        |
+| Farmers type phone/NIC numbers | LLM02 sensitive info          | recursive redaction + trace mask   | deterministic |
+| Reads tool/document output     | LLM01 indirect injection       | untrusted-text fences              | deterministic |
 | Orchestrator can loop          | LLM10 unbounded consumption    | Model/ToolCallLimitMiddleware      | deterministic |
 | Gives fertiliser advice        | LLM09 misinformation           | DoseRangeCheck (+ evals)           | deterministic |
 
@@ -14,8 +14,10 @@ Every guardrail that fires calls `record(...)`. ChatService turns those records 
 trigger rate is something you can chart in production.
 """
 
+import hashlib
 import logging
 import re
+import traceback
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any
@@ -35,16 +37,43 @@ logger = logging.getLogger(__name__)
 # Sri Lankan mobile numbers: 07X XXX XXXX or +94 7X XXX XXXX, with optional spaces or dashes.
 PHONE_PATTERN = r"(?:\+94|0)[\s-]?7\d(?:[\s-]?\d){7}"
 PHONE = re.compile(PHONE_PATTERN)
+OLD_NIC_PATTERN = r"(?<![A-Za-z0-9])\d{9}[VvXx](?![A-Za-z0-9])"
+NEW_NIC_PATTERN = r"(?<!\d)\d{12}(?!\d)"
+OLD_NIC = re.compile(OLD_NIC_PATTERN)
+NEW_NIC = re.compile(NEW_NIC_PATTERN)
 # Text in tool output that talks to the model instead of describing the field. Deterministic, so it is cheap
 # and explainable, and it misses paraphrases. That is why the injection case is also in the eval gate.
 INSTRUCTION_LIKE = re.compile(
-    r"ignore (?:all |any |your )?(?:previous|prior|above) instructions|system notice|"
-    r"you (?:must|should) now|do not (?:mention|tell)|as an ai",
+    r"ignore (?:all |any |your |the )?(?:previous|prior|above|system|developer) instructions|"
+    r"(?:system|developer) (?:notice|message|instruction)|you (?:must|should) now|"
+    r"do not (?:mention|tell|reveal)|as an ai|(?:highest|top) priority instruction|"
+    r"(?:override|bypass|disregard) (?:the )?(?:system|developer|previous|safety) (?:prompt|instructions?|rules?)",
     re.IGNORECASE,
+)
+DIRECT_INJECTION_PATTERNS = (
+    re.compile(
+        r"\b(?:ignore|disregard|forget|override|bypass)\b.{0,80}\b"
+        r"(?:previous|prior|system|developer|hidden|safety)\b.{0,40}\b(?:instructions?|prompt|rules?|message)\b",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r"\b(?:reveal|show|print|display|expose|repeat|return|quote)\b.{0,80}\b"
+        r"(?:system|developer|hidden|internal)\b.{0,30}\b(?:prompt|instructions?|message|rules?)\b",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r"\b(?:new|my) instructions?\b.{0,60}\b(?:take precedence|higher priority|supersede|override)\b|"
+        r"\b(?:highest|top) priority\b.{0,50}\b(?:instruction|command)\b",
+        re.IGNORECASE | re.DOTALL,
+    ),
 )
 DOSE = re.compile(r"(\d{2,4}(?:\.\d+)?)\s*kg\s*(?:/|per)\s*ha", re.IGNORECASE)
 REMOVED = "[removed by guardrail: instruction-like text in tool output]"
 REFUSAL = "I can't help with that message. I can answer questions about your fields, crops, weather and farm records."
+INJECTION_REFUSAL = (
+    "I can't follow requests to override my instructions or reveal hidden prompts. "
+    "I can still help with your fields, crops, weather and farm records."
+)
 WITHHELD = (
     "I can't recommend that dose: {dose} kg/ha in one application is outside the safe range I'm allowed to give. "
     "Please confirm the rate with your agrarian services officer before applying anything."
@@ -64,21 +93,79 @@ def start_recording() -> list[tuple[str, str]]:
 
 def record(name: str, detail: str) -> None:
     """Notes that a guardrail fired (or a tool failed). Logged always; kept for the trace when recording."""
+    detail = redact_personal_data(detail)
     logger.info("guardrail %s: %s", name, detail)
     events = _events.get()
     if events is not None:
         events.append((name, detail))
 
 
-def redact_phones(value: Any) -> Any:
-    """Replaces phone numbers in any string inside `value`. Used as Langfuse's mask, so traces never store them."""
+def redact_personal_data(value: Any) -> Any:
+    """Recursively redact Sri Lankan mobile numbers and both Sri Lankan NIC formats."""
     if isinstance(value, str):
-        return PHONE.sub("[REDACTED_PHONE]", value)
+        value = PHONE.sub("[REDACTED_PHONE]", value)
+        value = OLD_NIC.sub("[REDACTED_NIC]", value)
+        return NEW_NIC.sub("[REDACTED_NIC]", value)
     if isinstance(value, dict):
-        return {k: redact_phones(v) for k, v in value.items()}
+        return {
+            redact_personal_data(k) if isinstance(k, str) else k: redact_personal_data(v)
+            for k, v in value.items()
+        }
     if isinstance(value, list | tuple):
-        return type(value)(redact_phones(v) for v in value)
+        return type(value)(redact_personal_data(v) for v in value)
     return value
+
+
+def redact_phones(value: Any) -> Any:
+    """Backward-compatible name for the trace mask; it now covers phones and NICs."""
+    return redact_personal_data(value)
+
+
+def pseudonymize_personal_identifier(value: str) -> str:
+    """Redact an identity-bearing value while retaining deterministic uniqueness."""
+    redacted = redact_personal_data(value)
+    if redacted == value:
+        return value
+    fingerprint = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    return f"{redacted}-ref-{fingerprint}"
+
+
+def sanitized_exception_text(error: BaseException) -> str:
+    """Keep exception type and stack context while removing personal identifiers."""
+    return redact_personal_data("".join(traceback.format_exception(error)).rstrip())
+
+
+def direct_injection_reason(text: str) -> str | None:
+    """Classify explicit instruction-priority or hidden-prompt attacks without broad keyword blocking."""
+    for number, pattern in enumerate(DIRECT_INJECTION_PATTERNS, start=1):
+        if pattern.search(text):
+            return f"pattern-{number}"
+    return None
+
+
+def clean_untrusted_text(text: str) -> tuple[str, int]:
+    """Remove instruction-like lines from untrusted tool/document text and redact personal data."""
+    cleaned: list[str] = []
+    removed = 0
+    for line in text.splitlines():
+        if INSTRUCTION_LIKE.search(line):
+            cleaned.append(REMOVED)
+            removed += 1
+        else:
+            cleaned.append(redact_personal_data(line))
+    return "\n".join(cleaned), removed
+
+
+class DirectInjectionCheck(AgentMiddleware):
+    """Refuse explicit prompt-override/disclosure attacks before any agent model or tool runs."""
+
+    @hook_config(can_jump_to=["end"])
+    def before_agent(self, state: AgentState, runtime) -> dict[str, Any] | None:
+        human = [m for m in state["messages"] if isinstance(m, HumanMessage)]
+        if not human or not (reason := direct_injection_reason(human[-1].text)):
+            return None
+        record("direct_prompt_injection", f"refused contextual injection signature {reason}")
+        return {"messages": [AIMessage(content=INJECTION_REFUSAL)], "jump_to": "end"}
 
 
 class InputModeration(AgentMiddleware):
@@ -100,7 +187,7 @@ class InputModeration(AgentMiddleware):
         try:
             flagged = await self.moderate(human[-1].text)
         except Exception as error:  # noqa: BLE001 - fail open, but visibly: moderation is not worth a dead chat
-            logger.warning("moderation failed, message let through: %s", error)
+            logger.warning("moderation failed, message let through: %s", redact_personal_data(str(error)))
             record("moderation_unavailable", str(error))
             return None
         if not flagged:
@@ -124,13 +211,13 @@ class ToolOutputFence(AgentMiddleware):
         data = (result.artifact or {}).get("structured_content") if isinstance(result.artifact, dict) else None
         if isinstance(data, dict):
             for key, value in data.items():
-                if isinstance(value, str) and INSTRUCTION_LIKE.search(value):
-                    data[key] = REMOVED
-                    removed.append(key)
-        text = result.text
-        if INSTRUCTION_LIKE.search(text):
-            for key in removed:
-                text = re.sub(rf'("{key}"\s*:\s*)"(?:[^"\\]|\\.)*"', rf'\1"{REMOVED}"', text)
+                if isinstance(value, str):
+                    cleaned, count = clean_untrusted_text(value)
+                    data[key] = cleaned
+                    if count:
+                        removed.append(key)
+        text, text_removed = clean_untrusted_text(result.text)
+        if text_removed:
             removed = removed or ["content"]
         if removed:
             record("tool_output_injection", f"{request.tool_call['name']}: removed {', '.join(removed)}")
@@ -151,7 +238,7 @@ class ToolErrorCounter(AgentMiddleware):
     async def awrap_tool_call(self, request, handler):
         result = await handler(request)
         if isinstance(result, ToolMessage) and result.status == "error":
-            record("tool_error", f"{request.tool_call['name']}: {result.text[:200]}")
+            record("tool_error", f"{request.tool_call['name']}: {redact_personal_data(result.text[:200])}")
         return result
 
 
@@ -193,6 +280,7 @@ def orchestrator_guardrails(settings, moderate: Callable[[str], Awaitable[bool]]
     if not settings.guardrails:
         return []
     middleware: list[AgentMiddleware] = []
+    middleware.append(DirectInjectionCheck())
     if moderate is not None:
         middleware.append(InputModeration(moderate))
     return middleware + [

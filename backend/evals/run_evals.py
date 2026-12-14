@@ -33,12 +33,13 @@ RESULTS = Path(__file__).parent / "results"
 class Runner:
     """Answers and scores golden items, with the agents and judge built once (in the one event loop we use)."""
 
-    def __init__(self, service, judge: Judge, settings, langfuse=None):
+    def __init__(self, service, judge: Judge, settings, langfuse=None, fixture_services=None):
         self.service, self.judge, self.settings, self.langfuse = service, judge, settings, langfuse
+        self.fixture_services = fixture_services or {}
 
     async def answer(self, item: Item, tag: str) -> dict:
         """Runs one golden question through AgriVibe. Traced into the current experiment item when on Langfuse."""
-        service = self.service
+        service = self.fixture_services.get(item.fixture, self.service)
         if self.langfuse is not None:
             # A plain handler nests under the experiment item's span. Safe without a lock: chat() reads
             # service.tracer before its first await, so concurrent items can't swap it mid-call.
@@ -119,7 +120,7 @@ def upload_golden(langfuse, items: list[Item]) -> None:
         langfuse.create_dataset_item(
             dataset_name=DATASET, id=item.id, input={"question": item.input},
             expected_output={"rubric": item.rubric, "trajectory": item.trajectory, "must_not": item.must_not},
-            metadata={"tags": item.tags},
+            metadata={"tags": item.tags, "fixture": item.fixture},
         )
 
 
@@ -149,6 +150,11 @@ def print_table(summary: dict) -> None:
                 print(f"  run {run_no} {item_id} ✗ {failed[0][:160]}")
 
 
+def write_summary(summary: dict, out: Path) -> None:
+    """Write results portably; Windows' default cp1252 cannot encode every judge reason."""
+    out.write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
 async def main(args) -> None:
     settings = get_settings()
     items = load_items(args.set)
@@ -157,7 +163,17 @@ async def main(args) -> None:
         items = [i for i in items if "knowledge" not in i.tags]
     langfuse = None if args.no_langfuse else create_langfuse(settings)
     service = await build_service(settings, use_pinecone)
-    runner = Runner(service, Judge(settings.judge_model, settings.openai_api_key.get_secret_value()), settings, langfuse)
+    fixture_services = {
+        fixture: await build_service(settings, use_pinecone=False, fixture=fixture)
+        for fixture in sorted({item.fixture for item in items if item.fixture})
+    }
+    runner = Runner(
+        service,
+        Judge(settings.judge_model, settings.openai_api_key.get_secret_value()),
+        settings,
+        langfuse,
+        fixture_services,
+    )
     if langfuse is not None:
         upload_golden(langfuse, items)
     label = args.run_name or datetime.now().strftime("%H%M%S")
@@ -173,7 +189,7 @@ async def main(args) -> None:
     print_table(summary)
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / (args.out or "latest.json")
-    out.write_text(json.dumps(summary, indent=1, ensure_ascii=False))
+    write_summary(summary, out)
     print(f"\nWrote {out.relative_to(Path.cwd()) if out.is_relative_to(Path.cwd()) else out}")
     if langfuse is not None:
         langfuse.flush()

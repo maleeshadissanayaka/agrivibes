@@ -5,6 +5,12 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from agrivibe.agents.fieldoracle import CitedAnswer
+from agrivibe.core.guardrails import (
+    INJECTION_REFUSAL,
+    direct_injection_reason,
+    record,
+    redact_personal_data,
+)
 from agrivibe.core.tracing import run_config
 from agrivibe.models.ask import AnswerSentence, AskResponse
 from agrivibe.models.knowledge import Source
@@ -69,7 +75,7 @@ def to_source(doc: Document) -> Source:
         source=meta["source"],
         page=meta["page"],
         category=meta["category"],
-        text=doc.page_content,
+        text=redact_personal_data(doc.page_content),
         rerank_score=meta.get("rerank_score"),
     )
 
@@ -99,8 +105,20 @@ class AnswerService:
             list, and the retrieved passages the answer cites.
         """
         thread_id = thread_id or str(uuid4())
+        safe_question = redact_personal_data(question)
+        if direct_injection_reason(safe_question):
+            record("direct_prompt_injection", "refused contextual injection signature on ask endpoint")
+            return AskResponse(
+                question=safe_question,
+                thread_id=thread_id,
+                found=False,
+                answer=INJECTION_REFUSAL,
+                sentences=[],
+                sources=[],
+                searches=[],
+            )
         result = self.rag_agent.invoke(
-            {"messages": [{"role": "user", "content": question}]},
+            {"messages": [{"role": "user", "content": safe_question}]},
             run_config("ask", thread_id, self.tracer),
         )
         answer: CitedAnswer = result["structured_response"]
@@ -112,11 +130,14 @@ class AnswerService:
         cited = {chunk_id for s in sentences for chunk_id in s.citations}
 
         return AskResponse(
-            question=question,
+            question=safe_question,
             thread_id=thread_id,
             found=found,
-            answer=" ".join(f"{s.sentence} [{', '.join(s.citations)}]" for s in sentences) if found else NOT_FOUND,
-            sentences=[AnswerSentence(sentence=s.sentence, citations=s.citations) for s in sentences],
+            answer=(
+                redact_personal_data(" ".join(f"{s.sentence} [{', '.join(s.citations)}]" for s in sentences))
+                if found else NOT_FOUND
+            ),
+            sentences=[AnswerSentence(sentence=redact_personal_data(s.sentence), citations=s.citations) for s in sentences],
             sources=[to_source(doc) for chunk_id, doc in retrieved_chunks(messages).items() if chunk_id in cited],
             searches=search_queries(messages),
         )

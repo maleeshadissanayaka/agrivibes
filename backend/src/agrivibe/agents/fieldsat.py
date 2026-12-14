@@ -13,6 +13,8 @@ from langchain_core.messages import ToolMessage
 from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
+from agrivibe.core.guardrails import redact_personal_data
+
 
 @dataclass
 class FieldContext:
@@ -43,7 +45,7 @@ class FieldSatReport(AgentMiddleware[AgentState, FieldContext]):
         replies = [m for m in state["messages"] if isinstance(m, ToolMessage) and m.artifact]
         report = FieldReport(
             field_id=runtime.context.field_id,
-            summary=state["messages"][-1].text,
-            data=replies[-1].artifact["structured_content"] if replies else None,
+            summary=redact_personal_data(state["messages"][-1].text),
+            data=redact_personal_data(replies[-1].artifact["structured_content"]) if replies else None,
         )
         return {"structured_response": report}

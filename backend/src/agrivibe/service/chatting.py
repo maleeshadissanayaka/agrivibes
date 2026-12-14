@@ -4,7 +4,12 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
 
 from agrivibe.agents.orchestrator.memory import FarmerContext
-from agrivibe.core.guardrails import start_recording
+from agrivibe.core.guardrails import (
+    pseudonymize_personal_identifier,
+    record,
+    redact_personal_data,
+    start_recording,
+)
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
@@ -59,26 +64,30 @@ class ChatService:
             and findings.
         """
         thread_id = thread_id or str(uuid4())
+        events = start_recording()  # guardrails and tool errors append here during the run
+        safe_message = redact_personal_data(message)
+        safe_user_id = pseudonymize_personal_identifier(user_id)
+        if safe_message != message or safe_user_id != user_id:
+            record("personal_data_redacted", "redacted personal identifier before agent processing")
         trace_id, tracer = None, self.tracer
         if self.observability is not None:
             trace_id, tracer = self.observability.new_trace()
-        events = start_recording()  # guardrails and tool errors append here during the run
         result = await self.orchestrator.ainvoke(
             # The empty findings clear the last question's evidence (see merge_findings).
-            {"messages": [{"role": "user", "content": message}], "findings": {}},
-            run_config("chat", thread_id, tracer, user_id, self.tags),
-            context=FarmerContext(user_id=user_id),
+            {"messages": [{"role": "user", "content": safe_message}], "findings": {}},
+            run_config("chat", thread_id, tracer, safe_user_id, self.tags),
+            context=FarmerContext(user_id=safe_user_id),
         )
         if self.observability is not None and trace_id is not None:
             self.observability.record_events(trace_id, events)
         return ChatResponse(
-            message=message,
-            user_id=user_id,
+            message=safe_message,
+            user_id=safe_user_id,
             thread_id=thread_id,
-            answer=result["messages"][-1].text,
+            answer=redact_personal_data(result["messages"][-1].text),
             tools_called=tools_called(current_turn(result["messages"])),
-            requirements=result.get("requirements"),
-            findings=result.get("findings") or {},
+            requirements=redact_personal_data(result.get("requirements")),
+            findings=redact_personal_data(result.get("findings") or {}),
             trace_id=trace_id,
             guardrails=sorted({name for name, _ in events}),
         )

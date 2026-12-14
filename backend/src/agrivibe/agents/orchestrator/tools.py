@@ -15,6 +15,7 @@ from langgraph.types import Command
 
 from agrivibe.agents.fieldsat import FieldContext
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, Finding, Requirements
+from agrivibe.core.guardrails import redact_personal_data, sanitized_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def as_text(finding: Finding) -> str:
 
 def failed(error: Exception) -> Finding:
     """The finding for a specialist that raised, so one broken specialist does not end the whole answer."""
-    return Finding(summary=f"This agent failed and returned nothing ({error}).", data={})
+    return Finding(summary=f"This agent failed and returned nothing ({redact_personal_data(str(error))}).", data={})
 
 
 def save_finding(name: str, finding: Finding, runtime: ToolRuntime) -> Command:
@@ -49,9 +50,13 @@ def save_finding(name: str, finding: Finding, runtime: ToolRuntime) -> Command:
     A tool that updates state returns a Command instead of a string. The Command must
     include the ToolMessage the orchestrator reads as the tool's result.
     """
+    safe_finding = Finding(
+        summary=redact_personal_data(finding["summary"]),
+        data=redact_personal_data(finding["data"]),
+    )
     return Command(update={
-        "findings": {name: finding},
-        "messages": [ToolMessage(as_text(finding), tool_call_id=runtime.tool_call_id)],
+        "findings": {name: safe_finding},
+        "messages": [ToolMessage(as_text(safe_finding), tool_call_id=runtime.tool_call_id)],
     })
 
 
@@ -67,7 +72,12 @@ def save_requirements(
         problem: The farmer's question or problem, in a few words.
         timeframe: The period it is about, for example "this week". Use "now" if the farmer gave none.
     """
-    requirements = Requirements(field_id=field_id, crop=crop, problem=problem, timeframe=timeframe)
+    requirements = Requirements(
+        field_id=redact_personal_data(field_id),
+        crop=redact_personal_data(crop),
+        problem=redact_personal_data(problem),
+        timeframe=redact_personal_data(timeframe),
+    )
     # Long-term memory: the farmer's field is still known in their next conversation.
     if runtime.store is not None:
         runtime.store.put(("farmers", runtime.context.user_id), "farm", {"field_id": field_id, "crop": crop})
@@ -107,8 +117,8 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             )
             report = result["structured_response"]  # a FieldReport
             finding = Finding(summary=report.summary, data=report.data or {})
-        except Exception as error:
-            logger.exception("%s failed", agent.name)
+        except Exception as error:  # noqa: BLE001 - specialist failure becomes a sanitized partial finding
+            logger.warning("%s failed:\n%s", agent.name, sanitized_exception_text(error))
             finding = failed(error)
         return save_finding(name, finding, runtime)
 
@@ -158,8 +168,8 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
                 summary=text if answer.found and text else "The knowledge base does not cover this.",
                 data={"found": answer.found, "citations": citations},
             )
-        except Exception as error:
-            logger.exception("%s failed", knowledge_agent.name)
+        except Exception as error:  # noqa: BLE001 - specialist failure becomes a sanitized partial finding
+            logger.warning("%s failed:\n%s", knowledge_agent.name, sanitized_exception_text(error))
             finding = failed(error)
         return save_finding("knowledge", finding, runtime)
 
@@ -184,8 +194,8 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
         try:
             result = await advisory_agent.ainvoke({"messages": [{"role": "user", "content": task}]})
             return result["messages"][-1].text
-        except Exception as error:
-            logger.exception("%s failed", advisory_agent.name)
+        except Exception as error:  # noqa: BLE001 - specialist failure becomes a sanitized partial finding
+            logger.warning("%s failed:\n%s", advisory_agent.name, sanitized_exception_text(error))
             return failed(error)["summary"]
 
     return [ask_weather_agent, ask_farm_context_agent, ask_knowledge_agent, ask_advisory_agent]
