@@ -61,7 +61,7 @@ def test_sources_list_the_passages_with_their_page_score_and_a_quote():
 def test_pending_and_failed_questions_are_shown_after_the_conversation():
     pending = messages.chat_messages([TURN], pending="And tomorrow?")
     assert pending[-2] == {"role": "user", "content": "And tomorrow?"}
-    assert pending[-1]["metadata"] == {"title": "Asking the agents", "status": "pending"}
+    assert pending[-1]["metadata"] == {"title": "Checking what is needed", "status": "pending"}
 
     failed = messages.chat_messages([], failed=("Hi", "AgriVibe took too long."))
     assert failed[-1]["content"] == "⚠️ **No answer this time.** AgriVibe took too long."

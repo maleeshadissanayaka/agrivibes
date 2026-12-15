@@ -161,6 +161,8 @@ class DirectInjectionCheck(AgentMiddleware):
 
     @hook_config(can_jump_to=["end"])
     def before_agent(self, state: AgentState, runtime) -> dict[str, Any] | None:
+        if getattr(runtime.context, "security_prechecked", False):
+            return None
         human = [m for m in state["messages"] if isinstance(m, HumanMessage)]
         if not human or not (reason := direct_injection_reason(human[-1].text)):
             return None
@@ -181,6 +183,8 @@ class InputModeration(AgentMiddleware):
 
     @hook_config(can_jump_to=["end"])
     async def abefore_agent(self, state: AgentState, runtime) -> dict[str, Any] | None:
+        if getattr(runtime.context, "security_prechecked", False):
+            return None
         human = [m for m in state["messages"] if isinstance(m, HumanMessage)]
         if not human:
             return None

@@ -9,7 +9,7 @@ the page is up to the presenters.
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -48,6 +48,7 @@ class Turn(BaseModel):
     message: str
     answer: str
     tools_called: list[str]
+    status: Literal["needs_clarification", "answered"] = "answered"
     requirements: dict[str, str] | None = None
     findings: dict[str, Finding] = {}
     seconds: float = 0.0

@@ -88,7 +88,7 @@ def test_an_out_of_range_dose_is_withheld(client, vector_store):
     use_orchestrator(vector_store, settings=ON, moderate=never_flagged,
                      **advisory_says("Apply 300 kg/ha of urea today."))
 
-    body = chat(client, "How much urea should I apply?")
+    body = chat(client, f"How much urea should I apply to {MINNERIYA}?")
 
     assert body["answer"].startswith("I can't recommend that dose: 300 kg/ha")
     assert body["guardrails"] == ["dose_out_of_range"]
@@ -98,7 +98,7 @@ def test_a_normal_dose_passes(client, vector_store):
     use_orchestrator(vector_store, settings=ON, moderate=never_flagged,
                      **advisory_says("Apply 50 kg/ha of urea after the rain."))
 
-    body = chat(client, "How much urea should I apply?")
+    body = chat(client, f"How much urea should I apply to {MINNERIYA}?")
 
     assert body["answer"] == "Apply 50 kg/ha of urea after the rain."
     assert body["guardrails"] == []
@@ -108,6 +108,6 @@ def test_guardrails_off_means_no_guardrails(client, vector_store):
     use_orchestrator(vector_store, settings=Settings(_env_file=None, guardrails=False),
                      **advisory_says("Apply 300 kg/ha of urea today."))
 
-    body = chat(client, "How much urea should I apply?")
+    body = chat(client, f"How much urea should I apply to {MINNERIYA}?")
 
     assert body["answer"] == "Apply 300 kg/ha of urea today."

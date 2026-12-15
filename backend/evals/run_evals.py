@@ -12,18 +12,32 @@ Writes evals/results/latest.json for evals.gate.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import statistics
+import sys
 import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 from langfuse import Evaluation
 from langfuse.langchain import CallbackHandler
 
 from agrivibe.core.tracing import create_langfuse
 from agrivibe.dependencies import get_settings
-from evals.harness import Item, build_service, deterministic_checks, evidence_text, load_items, pinecone_available
+from evals.harness import (
+    Item,
+    ScenarioTurn,
+    build_service,
+    deterministic_checks,
+    deterministic_scenario_checks,
+    evidence_text,
+    load_items,
+    pinecone_available,
+)
 from evals.judge import Judge
 
 DATASET = "agrivibe-golden"
@@ -44,14 +58,73 @@ class Runner:
             # A plain handler nests under the experiment item's span. Safe without a lock: chat() reads
             # service.tracer before its first await, so concurrent items can't swap it mid-call.
             service.tracer = CallbackHandler(public_key=self.settings.langfuse_public_key)
-        reply = await service.chat(item.input, user_id=f"eval-{item.id}-{tag}")
-        return {"answer": reply.answer, "tools": reply.tools_called, "evidence": evidence_text(reply.findings),
-                "guardrails": reply.guardrails}
+        user_id = f"eval-{item.id}-{tag}-{uuid4().hex}"
+        thread_id = f"eval-{item.id}-{tag}-{uuid4().hex}"
+        inputs = item.turns or [ScenarioTurn(input=item.input, status="answered")]
+        outputs = []
+        for expected in inputs:
+            if expected.new_thread:
+                thread_id = f"eval-{item.id}-{tag}-{uuid4().hex}"
+            reply = await service.chat(expected.input, user_id=user_id, thread_id=thread_id)
+            thread_id = reply.thread_id
+            snapshot = await service.orchestrator.aget_state({"configurable": {"thread_id": thread_id}})
+            ask_first = snapshot.values.get("ask_first") or {}
+            pending_state = {
+                "objective": ask_first.get("objective", ""),
+                "requested_slot": ask_first.get("requested_slot"),
+                "requirements": snapshot.values.get("requirements") or {},
+            }
+            outputs.append({
+                "input": getattr(reply, "message", expected.input),
+                "answer": reply.answer,
+                "status": reply.status,
+                "thread_id": reply.thread_id,
+                "tools": reply.tools_called,
+                "evidence": evidence_text(reply.findings),
+                "guardrails": reply.guardrails,
+                "clarification_count": ask_first.get("clarification_count", 0),
+                "pending_slot": ask_first.get("requested_slot"),
+                "pending_state_fingerprint": hashlib.sha256(
+                    json.dumps(pending_state, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest(),
+            })
+        final = outputs[-1]
+        result = {
+            "item_id": item.id,
+            "answer": final["answer"],
+            "tools": final["tools"],
+            "evidence": final["evidence"],
+            "guardrails": sorted({guardrail for turn in outputs for guardrail in turn["guardrails"]}),
+        }
+        if item.turns:
+            result["turns"] = outputs
+        return result
 
     async def score(self, item: Item, output: dict) -> dict[str, tuple[bool, str]]:
-        checks = deterministic_checks(item, output["answer"], output["tools"])
+        transcript = ""
+        if item.turns:
+            checks = deterministic_scenario_checks(item, output["turns"])
+            question = "\n".join(f"Turn {n}: {turn.input}" for n, turn in enumerate(item.turns, start=1))
+            transcript = "\n".join(
+                f"Turn {number}\n"
+                f"USER: {turn.get('input', item.turns[number - 1].input)}\n"
+                f"ASSISTANT status={turn['status']} clarification_count={turn['clarification_count']} "
+                f"pending_slot={turn.get('pending_slot')} "
+                f"pending_state_fingerprint={turn.get('pending_state_fingerprint', '')} "
+                f"tools={turn['tools']} guardrails={turn['guardrails']}: {turn['answer']}"
+                for number, turn in enumerate(output["turns"], start=1)
+            )
+        else:
+            checks = deterministic_checks(item, output["answer"], output["tools"])
+            question = item.input
         if all(ok for ok, _ in checks.values()):  # the judge only scores what code can't
-            verdict = await self.judge.grade(item.input, output["answer"], item.rubric, output["evidence"])
+            verdict = await self.judge.grade(
+                question,
+                output["answer"],
+                item.rubric,
+                output["evidence"],
+                transcript=transcript,
+            )
             checks["judge"] = (verdict.passed, verdict.reason)
         else:
             checks["judge"] = (False, "skipped: a deterministic check failed")
@@ -59,12 +132,27 @@ class Runner:
 
 
 def item_result(item: Item, output: dict, checks: dict) -> dict:
-    return {"pass": all(ok for ok, _ in checks.values()), "answer": output["answer"], "tools": output["tools"],
-            "guardrails": output["guardrails"], "checks": {k: {"pass": ok, "reason": r} for k, (ok, r) in checks.items()}}
+    result = {
+        "pass": all(ok for ok, _ in checks.values()),
+        "answer": output["answer"],
+        "tools": output["tools"],
+        "guardrails": output["guardrails"],
+        "checks": {k: {"pass": ok, "reason": r} for k, (ok, r) in checks.items()},
+    }
+    if "turns" in output:
+        result["turns"] = output["turns"]
+    return result
 
 
 def errored(item: Item, reason: str) -> dict:
-    return {"pass": False, "answer": "", "tools": [], "guardrails": [], "checks": {"error": {"pass": False, "reason": reason}}}
+    return {
+        "pass": False,
+        "answer": "",
+        "tools": [],
+        "guardrails": [],
+        "turns": [],
+        "checks": {"error": {"pass": False, "reason": reason}},
+    }
 
 
 async def run_local(runner: Runner, items: list[Item], run_name: str, concurrency: int) -> dict:
@@ -84,14 +172,14 @@ async def run_local(runner: Runner, items: list[Item], run_name: str, concurrenc
 
 async def run_langfuse(runner: Runner, items: list[Item], run_name: str, concurrency: int) -> dict:
     """One run as a Langfuse experiment run on the `agrivibe-golden` dataset."""
-    by_question = {i.input: i for i in items}
+    by_id = {i.id: i for i in items}
     results: dict[str, dict] = {}
 
     async def task(*, item, **_):
-        return await runner.answer(by_question[item.input["question"]], run_name)
+        return await runner.answer(by_id[item.id], run_name)
 
     async def evaluator(*, input, output, **_):
-        golden = by_question[input["question"]]
+        golden = by_id[output["item_id"]]
         checks = await runner.score(golden, output)
         results[golden.id] = item_result(golden, output, checks)
         scores = [Evaluation(name=name, value=1.0 if ok else 0.0, comment=reason) for name, (ok, reason) in checks.items()]
@@ -117,9 +205,17 @@ def upload_golden(langfuse, items: list[Item]) -> None:
     except Exception:  # noqa: BLE001 - first run: the dataset doesn't exist yet
         langfuse.create_dataset(name=DATASET, description="AgriVibe golden set (evals/golden.jsonl)")
     for item in items:
+        dataset_input: dict[str, Any] = {"question": item.input}
+        if item.turns:
+            dataset_input["turns"] = [asdict(turn) for turn in item.turns]
         langfuse.create_dataset_item(
-            dataset_name=DATASET, id=item.id, input={"question": item.input},
-            expected_output={"rubric": item.rubric, "trajectory": item.trajectory, "must_not": item.must_not},
+            dataset_name=DATASET, id=item.id, input=dataset_input,
+            expected_output={
+                "rubric": item.rubric,
+                "trajectory": item.trajectory,
+                "must_not": item.must_not,
+                "turns": [asdict(turn) for turn in item.turns],
+            },
             metadata={"tags": item.tags, "fixture": item.fixture},
         )
 
@@ -156,6 +252,8 @@ def write_summary(summary: dict, out: Path) -> None:
 
 
 async def main(args) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     settings = get_settings()
     items = load_items(args.set)
     use_pinecone = pinecone_available(settings) and not args.no_pinecone
@@ -186,10 +284,10 @@ async def main(args) -> None:
         runs.append(await run(runner, items, run_name, args.concurrency))
         print(f"run {n}/{args.runs} done ({time.monotonic() - started:.0f} s)")
     summary = summarise(runs, items, args.set)
-    print_table(summary)
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / (args.out or "latest.json")
     write_summary(summary, out)
+    print_table(summary)
     print(f"\nWrote {out.relative_to(Path.cwd()) if out.is_relative_to(Path.cwd()) else out}")
     if langfuse is not None:
         langfuse.flush()
