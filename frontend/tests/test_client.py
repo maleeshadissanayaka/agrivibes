@@ -59,6 +59,30 @@ def test_chat_sends_the_stable_farmer_identity_and_thread():
     assert reply.findings["knowledge"].sources[0].source == "CG-06.pdf"
 
 
+def test_clarification_retains_session_identity_and_thread_without_cross_session_state():
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.read())
+        bodies.append(body)
+        status = "needs_clarification" if body["thread_id"] is None else "answered"
+        return httpx.Response(200, json={**TURN, "thread_id": "thread-1", "status": status})
+
+    client = client_answering(handler)
+    clarification = client.chat("Should I spray?", farmer_id="frm_session_a")
+    completed = client.chat("Minneriya", clarification.thread_id, farmer_id="frm_session_a")
+    other_session = client.chat("Should I spray?", farmer_id="frm_session_b")
+
+    assert [(body["user_id"], body["thread_id"]) for body in bodies] == [
+        ("frm_session_a", None),
+        ("frm_session_a", "thread-1"),
+        ("frm_session_b", None),
+    ]
+    assert clarification.status == "needs_clarification"
+    assert completed.status == "answered"
+    assert other_session.status == "needs_clarification"
+
+
 def test_chat_reads_needs_clarification_status():
     client = client_answering(
         lambda request: httpx.Response(

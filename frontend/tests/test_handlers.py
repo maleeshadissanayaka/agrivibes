@@ -22,8 +22,8 @@ class FakeClient:
     def is_up(self):
         return self.error is None
 
-    def chat(self, message, thread_id=None):
-        self.calls.append(("chat", message, thread_id))
+    def chat(self, message, thread_id=None, *, farmer_id=None):
+        self.calls.append(("chat", message, thread_id, farmer_id))
         if self.error:
             raise self.error
         return self.reply
@@ -107,23 +107,23 @@ def test_a_suggestion_is_asked_as_if_typed():
 def test_answer_fills_the_chat_the_header_and_the_sidebar(fake, caplog):
     client = fake(reply=REPLY, threads=[SUMMARY])
 
-    messages, thread_id, turns, header, threads = chat.answer("Should I spray?", None, [])
+    messages, thread_id, turns, header, threads = chat.answer("Should I spray?", None, [], "frm_session_a")
 
-    assert client.calls == [("chat", "Should I spray?", None)]  # no farmer id is ever sent
+    assert client.calls == [("chat", "Should I spray?", None, "frm_session_a")]
     assert thread_id == "thread-1" and turns == [REPLY]
     assert messages[0] == {"role": "user", "content": "Should I spray?"}
     assert any(m["content"] == "Wait. Heavy rain is expected. [1]" for m in messages)  # the citation became [1]
     assert "Used 1 source" in text(messages)
     assert "Should I spray?" in header and "SL-PADDY-SAT-FAIL" in header
     assert threads.value == "thread-1" and threads.choices[0] == ("Should I spray?", "thread-1")
-    assert '"farmer_id": "frm_7f3a9c2e"' in caplog.text
+    assert '"farmer_id": "frm_session_a"' in caplog.text
     assert '"specialists": {"weather": "ok", "farm_context": "no_data", "knowledge": "ok"}' in caplog.text
 
 
 def test_a_backend_failure_is_shown_in_the_chat_not_a_crash(fake):
     fake(error=BackendUnavailable("AgriVibe took too long to answer."))
 
-    messages, thread_id, turns, *_ = chat.answer("Should I spray again?", "thread-1", [TURN])
+    messages, thread_id, turns, *_ = chat.answer("Should I spray again?", "thread-1", [TURN], "frm_session_a")
 
     assert "took too long" in messages[-1]["content"] and messages[-2]["content"] == "Should I spray again?"
     assert messages[0]["content"] == "Should I spray?"  # earlier turns stay
@@ -133,7 +133,7 @@ def test_a_backend_failure_is_shown_in_the_chat_not_a_crash(fake):
 def test_a_deleted_conversation_starts_fresh(fake):
     fake(error=ConversationNotFound("That conversation no longer exists. Start a new one."))
 
-    messages, thread_id, turns, *_ = chat.answer("Hi", "deleted-thread", [TURN])
+    messages, thread_id, turns, *_ = chat.answer("Hi", "deleted-thread", [TURN], "frm_session_a")
 
     assert "no longer exists" in messages[-1]["content"]
     assert thread_id is None and turns == []
@@ -208,7 +208,7 @@ def test_lesson2_answer_keeps_the_active_chat_without_a_saved_thread_list(fake, 
     monkeypatch.setattr(conversations.settings, "BACKEND_MODE", "lesson2")
     fake(reply=REPLY)
 
-    messages, thread_id, turns, _, threads = chat.answer("Should I spray?", None, [])
+    messages, thread_id, turns, _, threads = chat.answer("Should I spray?", None, [], "frm_session_a")
 
     assert messages and thread_id == "thread-1" and turns == [REPLY]
     assert threads.visible is False and threads.value is None
@@ -228,7 +228,7 @@ def test_a_thumbs_up_on_an_answer_is_sent_for_that_turns_trace(fake, monkeypatch
     shown = messages.chat_messages(turns)
     answers = [i for i, m in enumerate(shown) if m["role"] == "assistant" and not m.get("metadata")]
 
-    chat.feedback(turns, like(answers[-1], liked=False))
+    chat.feedback(turns, "frm_session_a", like(answers[-1], liked=False))
 
     assert fake_client.calls == [("feedback", "t-2", False)]
 
@@ -237,7 +237,7 @@ def test_feedback_on_a_thought_or_an_untraced_reply_sends_nothing(fake):
     fake_client = fake()
     turns = [TURN]  # no trace_id: the backend runs without Langfuse
 
-    chat.feedback(turns, like(1))
-    chat.feedback(turns, like(0))
+    chat.feedback(turns, "frm_session_a", like(1))
+    chat.feedback(turns, "frm_session_a", like(0))
 
     assert fake_client.calls == []
