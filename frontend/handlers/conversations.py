@@ -40,6 +40,11 @@ def fresh():
     return [], None, [], header_for([]), thread_list(None)
 
 
+def fresh_session(farmer_id: str):
+    """Start a new thread while retaining this browser session's continuity identity."""
+    return farmer_id, *fresh()
+
+
 def on_load(request: gr.Request):
     """Fills the page when it opens, with the conversation the URL names (`?thread=<id>`).
 

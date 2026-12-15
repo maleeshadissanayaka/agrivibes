@@ -9,7 +9,6 @@ import logging
 
 import gradio as gr
 
-import settings
 from api import client
 from api.client import BackendUnavailable, ConversationNotFound
 from api.models import Turn
@@ -21,9 +20,9 @@ logger = logging.getLogger("agrivibe.ui")
 logger.setLevel(logging.INFO)
 
 
-def log_turn(**fields) -> None:
+def log_turn(farmer_id: str, **fields) -> None:
     """Writes one chat turn to the log as a single JSON line."""
-    logger.info(json.dumps({"event": "chat_turn", "farmer_id": settings.FARMER_ID, **fields}))
+    logger.info(json.dumps({"event": "chat_turn", "farmer_id": farmer_id, **fields}))
 
 
 def ask(text: str, turns: list[Turn]):
@@ -39,19 +38,20 @@ def suggest(turns: list[Turn], event: gr.SelectData):
     return ask(event.value["text"], turns)
 
 
-def answer(question: str, thread_id: str | None, turns: list[Turn]):
+def answer(question: str, thread_id: str | None, turns: list[Turn], farmer_id: str):
     """Sends the question to POST /chat and fills the chat, the header and the sidebar."""
     thread_id = thread_id or None  # the hidden textbox holds "" for a new conversation
     try:
-        reply = client.agrivibe.chat(question, thread_id)
+        reply = client.agrivibe.chat(question, thread_id, farmer_id=farmer_id)
     except ConversationNotFound as error:
-        log_turn(thread_id=thread_id, status="not_found")
+        log_turn(farmer_id, thread_id=thread_id, status="not_found")
         return messages.chat_messages([], failed=(question, str(error))), None, [], header_for([]), thread_list(None)
     except BackendUnavailable as error:
-        log_turn(thread_id=thread_id, status="error", error=repr(error.__cause__))
+        log_turn(farmer_id, thread_id=thread_id, status="error", error=repr(error.__cause__))
         return messages.chat_messages(turns, failed=(question, str(error))), thread_id, turns, gr.skip(), gr.skip()
 
     log_turn(
+        farmer_id,
         thread_id=reply.thread_id,
         status=reply.status,
         seconds=reply.seconds,
@@ -63,7 +63,7 @@ def answer(question: str, thread_id: str | None, turns: list[Turn]):
     return messages.chat_messages(turns), reply.thread_id, turns, header_for(turns), thread_list(reply.thread_id)
 
 
-def feedback(turns: list[Turn], event: gr.LikeData) -> None:
+def feedback(turns: list[Turn], farmer_id: str, event: gr.LikeData) -> None:
     """👍/👎 under an answer: send it to the backend for that turn's Langfuse trace (Lesson 3)."""
     n = messages.answer_turns(turns).get(event.index if isinstance(event.index, int) else event.index[0])
     if n is None or event.liked is None or not turns[n].trace_id:
@@ -72,5 +72,5 @@ def feedback(turns: list[Turn], event: gr.LikeData) -> None:
         client.agrivibe.feedback(turns[n].trace_id, positive=bool(event.liked))
     except BackendUnavailable as error:
         raise gr.Error(str(error), duration=4) from error
-    log_turn(thread_id=None, status="feedback", trace_id=turns[n].trace_id, positive=bool(event.liked))
+    log_turn(farmer_id, thread_id=None, status="feedback", trace_id=turns[n].trace_id, positive=bool(event.liked))
     gr.Info("Thanks, your feedback was recorded.", duration=2)

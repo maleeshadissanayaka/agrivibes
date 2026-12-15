@@ -51,9 +51,11 @@ class AgriVibeClient:
         except (httpx.HTTPError, ValueError):
             return False
 
-    def chat(self, message: str, thread_id: str | None = None) -> ChatReply:
+    def chat(
+        self, message: str, thread_id: str | None = None, *, farmer_id: str | None = None,
+    ) -> ChatReply:
         """Sends one message to the orchestrator. None starts a new conversation."""
-        body = {"message": message, "thread_id": thread_id, "user_id": self.farmer_id}
+        body = {"message": message, "thread_id": thread_id, "user_id": farmer_id or self.farmer_id}
         return read(ChatReply, self._call("POST", "/chat", json=body))
 
     def feedback(self, trace_id: str, positive: bool) -> None:

@@ -20,6 +20,7 @@ import settings
 from contracts import page
 from handlers import chat as chat_handlers
 from handlers import conversations
+from session import new_farmer_id
 from theme.theme import AVATAR, LAUNCH
 
 logging.basicConfig(format="%(levelname)s:     %(name)s: %(message)s")
@@ -52,6 +53,7 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
     thread_id = gr.Textbox(visible=False)
     turns = gr.State([])  # the open conversation's turns
     question = gr.State("")  # the question being answered, kept while the textbox is cleared
+    farmer_id = gr.State(new_farmer_id)  # initialized independently for each browser session
 
     with gr.Sidebar(width=280, elem_classes="app-sidebar"):
         gr.Markdown("### AgriVibe")
@@ -65,7 +67,7 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
             "Lesson 2: chat history stays in this page until you reload. Backend memory is lost on task replacement.",
             visible=settings.BACKEND_MODE == "lesson2",
         )
-        gr.Markdown(page.farmer(settings.FARMER_NAME, settings.FARMER_ID), elem_classes="app-farmer")
+        gr.Markdown(f"**{page.escape_markdown(settings.FARMER_NAME)}**  \nPrivate browser session", elem_classes="app-farmer")
 
     with gr.Column(scale=1, elem_classes="app-main"):  # the chat column, centred at a readable width
         top = gr.Markdown(page.header(None, None, None), elem_classes="app-header")
@@ -92,7 +94,7 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
     conversation = [chat, thread_id, turns, top, threads]
     answer_event = {
         "fn": chat_handlers.answer,
-        "inputs": [question, thread_id, turns],
+        "inputs": [question, thread_id, turns, farmer_id],
         "outputs": conversation,
         "concurrency_limit": 10,  # Gradio's default is 1: a second tab would wait for the first one's answer
         "show_progress": "hidden",  # the pending thought in the chat already shows the progress
@@ -108,8 +110,14 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
     thread_id.change(None, thread_id, js=write_url("pushState"))
     box.submit(chat_handlers.ask, [box, turns], [box, chat, question], queue=False).success(**answer_event)
     chat.example_select(chat_handlers.suggest, turns, [box, chat, question], queue=False).success(**answer_event)
-    chat.like(chat_handlers.feedback, turns, None, queue=False)
-    new.click(conversations.fresh, outputs=conversation, queue=False, **quiet)
+    chat.like(chat_handlers.feedback, [turns, farmer_id], None, queue=False)
+    new.click(
+        conversations.fresh_session,
+        inputs=farmer_id,
+        outputs=[farmer_id, *conversation],
+        queue=False,
+        **quiet,
+    )
     threads.input(conversations.open_thread, threads, conversation, **quiet)
     delete.click(
         conversations.delete_thread,
