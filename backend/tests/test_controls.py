@@ -47,12 +47,16 @@ INJECT_SCRIPT = {
         calls(("save_requirements", {"field_id": INJECT, "crop": "paddy", "problem": "fertilise",
                                      "timeframe": "this week"})),
         calls(("ask_farm_context_agent", {"task": "NDVI trend"})),
+        calls(("ask_weather_agent", {"task": "Rainfall outlook"})),
+        calls(("ask_knowledge_agent", {"question": "What guidance applies to fertiliser timing?"})),
         calls(("ask_advisory_agent", {"decision": "Should the farmer fertilise this week?"})),
     ],
     "farm_context": [
         calls(("get_satellite_analysis", {"field_id": INJECT, "comparison_days": 14})),
         AIMessage(content="NDVI fell 15.2%."),
     ],
+    "weather": [AIMessage(content="No heavy rain is expected.")],
+    "knowledge": [AIMessage(content="Use evidence from the current field and weather before deciding.")],
     "advisory": [AIMessage(content="Wait for the rain to pass.")],
 }
 

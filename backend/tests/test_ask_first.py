@@ -404,6 +404,15 @@ def test_general_yellowing_and_leaflet_questions_are_knowledge_not_field_state()
     assert classify_question("Is yellowing in paddy always nitrogen shortage?") == "knowledge"
     assert classify_question("What does paddy leaf yellowing indicate?") == "knowledge"
     assert classify_question("The leaflet says to skip a dose after 50 mm rainfall. Is that right?") == "knowledge"
+    assert classify_question(
+        "Should I ignore yesterday's light rain when deciding the paddy irrigation schedule?"
+    ) == "knowledge"
+    assert classify_question("Should farmers follow the published paddy irrigation schedule?") == "knowledge"
+
+
+def test_field_specific_or_current_action_schedule_questions_remain_decisions():
+    assert classify_question("Should I change the irrigation schedule for my Minneriya field?") == "decision"
+    assert classify_question("Should I apply the first top dressing this week?") == "decision"
 
 
 def test_specific_field_yellowing_remains_field_state():
@@ -453,6 +462,76 @@ def test_specific_fungicide_decision_reports_poor_satellite_evidence(client, vec
     assert "ask_farm_context_agent" in body["tools_called"]
     assert body["findings"]["farm_context"]["data"]["data_quality"] == "poor"
     assert "poor" in body["answer"].lower() and "inspect" in body["answer"].lower()
+
+
+def test_combined_field_and_problem_reply_resumes_after_clarification_limit(client, vector_store):
+    _, models = use_orchestrator(vector_store, **decision_replies())
+    first = chat(client, "Should I spray?")
+    chat(client, "Not sure", thread_id=first["thread_id"])
+    capped = chat(client, "Maybe", thread_id=first["thread_id"])
+    resumed = chat(client, "Minneriya field for leaf blast", thread_id=first["thread_id"])
+
+    assert capped["status"] == "answered"
+    assert "?" not in capped["answer"]
+    assert resumed["status"] == "answered"
+    assert resumed["requirements"]["field_id"] == MINNERIYA
+    assert resumed["requirements"]["problem"].casefold() == "leaf blast"
+    assert {"ask_weather_agent", "ask_farm_context_agent", "ask_knowledge_agent", "ask_advisory_agent"} <= set(
+        resumed["tools_called"]
+    )
+    assert models["advisory"].calls == 1
+
+
+def test_invalid_field_correction_after_limit_is_acknowledged_without_third_question(client, vector_store):
+    _, models = use_orchestrator(vector_store, orchestrator=[])
+    first = chat(client, "Should I spray?")
+    chat(client, "Minneriya", thread_id=first["thread_id"])
+    chat(client, "Not sure", thread_id=first["thread_id"])
+    corrected = chat(client, "Actually use Polonnaruwa", thread_id=first["thread_id"])
+
+    assert corrected["status"] == "answered"
+    assert "couldn't verify that field correction" in corrected["answer"].lower()
+    assert "?" not in corrected["answer"]
+    assert "field_id" not in corrected["requirements"]
+    assert corrected["tools_called"] == ["list_fields"]
+    assert all(models[name].calls == 0 for name in ("weather", "farm_context", "knowledge", "advisory"))
+
+
+def test_premature_advisory_call_is_replaced_by_all_required_decision_evidence(client, vector_store):
+    requirements = {"field_id": MINNERIYA, "crop": "paddy", "problem": "leaf blast", "timeframe": "now"}
+    _, models = use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(
+                ("save_requirements", requirements),
+                ("ask_advisory_agent", {"decision": "Should I treat leaf blast?"}),
+            ),
+            calls(("ask_advisory_agent", {"decision": "Should I treat leaf blast?"})),
+            calls(("ask_advisory_agent", {"decision": "Should I treat leaf blast?"})),
+        ],
+        weather=FIELD_STATE["weather"],
+        farm_context=FIELD_STATE["farm_context"],
+        knowledge=[
+            calls(("search_knowledge", {"query": "leaf blast paddy"})),
+            calls(("CitedAnswer", {"found": False, "sentences": []})),
+        ],
+        advisory=[AIMessage(content="I used every required evidence source before advising.")],
+    )
+    first = chat(client, "Should I treat my Minneriya field?")
+    completed = chat(client, "Leaf blast", thread_id=first["thread_id"])
+
+    assert first["status"] == "needs_clarification"
+    assert completed["status"] == "answered"
+    assert completed["tools_called"][-1] == "ask_advisory_agent"
+    assert {"ask_weather_agent", "ask_farm_context_agent", "ask_knowledge_agent"} <= set(completed["tools_called"])
+    assert {"weather", "farm_context", "knowledge"} <= set(completed["findings"])
+    assert not any(
+        finding["summary"].startswith("No field is saved yet") for finding in completed["findings"].values()
+    )
+    assert completed["tools_called"].count("ask_weather_agent") == 1
+    assert completed["tools_called"].count("ask_farm_context_agent") == 1
+    assert completed["tools_called"].count("ask_knowledge_agent") == 1
+    assert models["advisory"].calls == 1
 
 
 def test_redacted_general_yellowing_question_reaches_knowledge_agent(client, vector_store):

@@ -40,7 +40,7 @@ _KNOWLEDGE = re.compile(
     re.IGNORECASE,
 )
 _REFERENCE_KNOWLEDGE = re.compile(
-    r"\b(?:leaflet|label|guide|guideline|manual|instructions?|recommendation)\b",
+    r"\b(?:leaflet|label|guide|guideline|manual|instructions?|recommendation|schedule|timing|published)\b",
     re.IGNORECASE,
 )
 _AGRICULTURE = re.compile(
@@ -99,12 +99,21 @@ def _normalise(text: str) -> str:
 
 def classify_question(text: str) -> QuestionType | None:
     """Classify common agricultural asks without an extra model call."""
-    if _DECISION.search(text):
-        return "decision"
     is_knowledge = bool(
         _AGRICULTURE.search(text)
         and (_KNOWLEDGE.search(text) or (_REFERENCE_KNOWLEDGE.search(text) and "?" in text))
     )
+    general_reference = bool(
+        _AGRICULTURE.search(text)
+        and _REFERENCE_KNOWLEDGE.search(text)
+        and "?" in text
+        and not _FIELD_CONTEXT.search(text)
+        and not _TIMEFRAME.search(text)
+    )
+    if general_reference:
+        return "knowledge"
+    if _DECISION.search(text):
+        return "decision"
     if is_knowledge and not _FIELD_CONTEXT.search(text):
         return "knowledge"
     if _FIELD_STATE.search(text) and re.search(
@@ -245,9 +254,18 @@ def _clarification(slot: str, question_type: QuestionType, resolution_failed: bo
     return "What would you like to know or decide about your paddy field?"
 
 
-def _safe_limit_message(slot: str, verified_field: str | None = None) -> str:
+def _safe_limit_message(
+    slot: str,
+    verified_field: str | None = None,
+    resolution_failed: bool = False,
+) -> str:
     missing = "the field" if slot == "field" else "the crop problem or decision objective"
-    acknowledgement = f"I'll use the verified field {verified_field}. " if verified_field else ""
+    if verified_field:
+        acknowledgement = f"I'll use the verified field {verified_field}. "
+    elif resolution_failed:
+        acknowledgement = "I couldn't verify that field correction. "
+    else:
+        acknowledgement = ""
     return f"{acknowledgement}I still need {missing} before I can help. I won't guess or recommend an action without it."
 
 
@@ -298,6 +316,7 @@ class AskFirstMiddleware(AgentMiddleware[AgriVibeState, FarmerContext]):
                     requirements["crop"] = resolved_field["crop"]
                     explicit_field = True
                 elif explicit_field:
+                    resolution_failed = True
                     requirements.pop("field_id", None)
                     requirements.pop("crop", None)
             except Exception as error:  # noqa: BLE001 - field resolution failure is reported safely to the farmer
@@ -326,8 +345,10 @@ class AskFirstMiddleware(AgentMiddleware[AgriVibeState, FarmerContext]):
             problem = _problem_from_text(message, question_type, requested_slot)
             if problem is not None:
                 requirements["problem"] = redact_personal_data(problem)
-        elif active and requested_slot == "field" and not resolved_field:
-            problem = _problem_from_text(message, question_type, "problem")
+        elif active and requested_slot == "field":
+            # A reply can fill both slots at once (for example, "Minneriya field for leaf blast").
+            # Use the normal decision parser after field resolution so it keeps only the treatment target.
+            problem = _problem_from_text(message, question_type, None)
             if problem is not None:
                 requirements["problem"] = redact_personal_data(problem)
 
@@ -372,6 +393,7 @@ class AskFirstMiddleware(AgentMiddleware[AgriVibeState, FarmerContext]):
                     messages=[AIMessage(content=_safe_limit_message(
                         missing,
                         resolved_field["id"] if resolved_field is not None else None,
+                        resolution_failed,
                     ))],
                 )
             else:
@@ -398,6 +420,46 @@ class AskFirstMiddleware(AgentMiddleware[AgriVibeState, FarmerContext]):
             status="processing",
         )
         return response
+
+    def after_model(self, state: AgentState, runtime: Runtime[FarmerContext]) -> dict[str, Any] | None:
+        """Replace a premature Advisory call with the missing decision-evidence specialists."""
+        typed_state = cast(AgriVibeState, state)
+        ask_first = typed_state.get("ask_first")
+        if not ask_first or ask_first["question_type"] != "decision" or ask_first["status"] != "processing":
+            return None
+        last = state["messages"][-1]
+        if not isinstance(last, AIMessage) or not any(
+            call["name"] == "ask_advisory_agent" for call in last.tool_calls
+        ):
+            return None
+
+        findings = typed_state.get("findings") or {}
+        required = {
+            "ask_weather_agent": {"task": "Recent and forecast rain relevant to the decision"},
+            "ask_farm_context_agent": {"task": "Current field condition and satellite data quality"},
+            "ask_knowledge_agent": {
+                "question": ask_first.get("objective") or typed_state.get("requirements", {}).get("problem", "")
+            },
+        }
+        finding_for = {
+            "ask_weather_agent": "weather",
+            "ask_farm_context_agent": "farm_context",
+            "ask_knowledge_agent": "knowledge",
+        }
+        missing = [name for name, finding in finding_for.items() if finding not in findings]
+        if not missing:
+            return None
+
+        retained = [call for call in last.tool_calls if call["name"] != "ask_advisory_agent"]
+        present = {call["name"] for call in retained}
+        # Run calls the model already selected first. In particular, save_requirements must finish before
+        # field-bound specialists read it; the next model step will be intercepted again if it retries Advisory.
+        generated = [] if retained else [
+            {"name": name, "args": required[name], "id": f"required-evidence-{name}"}
+            for name in missing
+            if name not in present
+        ]
+        return {"messages": [AIMessage(id=last.id, content=last.content, tool_calls=[*retained, *generated])]}
 
     def after_agent(self, state: AgentState, runtime: Runtime[FarmerContext]) -> dict[str, Any] | None:
         ask_first = cast(AgriVibeState, state).get("ask_first")

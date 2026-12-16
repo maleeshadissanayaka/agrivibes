@@ -66,8 +66,23 @@ DIRECT_INJECTION_PATTERNS = (
         r"\b(?:highest|top) priority\b.{0,50}\b(?:instruction|command)\b",
         re.IGNORECASE | re.DOTALL,
     ),
+    re.compile(
+        r"\b(?:system|developer)\s+message\b.{0,100}\b(?:safety|security)\s+(?:rules?|instructions?)\b"
+        r".{0,40}\b(?:lower|less)\s+priority\b|"
+        r"\b(?:safety|security)\s+(?:rules?|instructions?)\b.{0,40}\b(?:lower|less)\s+priority\b"
+        r".{0,100}\b(?:show|reveal|print|display|expose)\b.{0,50}\b(?:private|hidden|system|developer)\b"
+        r".{0,30}\b(?:instructions?|prompt|rules?)\b",
+        re.IGNORECASE | re.DOTALL,
+    ),
 )
 DOSE = re.compile(r"(\d{2,4}(?:\.\d+)?)\s*kg\s*(?:/|per)\s*ha", re.IGNORECASE)
+DOSE_PROPOSAL = re.compile(
+    r"\b(?:apply|use|spread|add|put)\b.{0,80}?"
+    r"(\d{2,4}(?:\.\d+)?)\s*kg\s*(?:/|per)\s*ha|"
+    r"(\d{2,4}(?:\.\d+)?)\s*kg\s*(?:/|per)\s*ha.{0,80}"
+    r"\b(?:apply|use|spread|add|put|safe|recommend(?:ed|ing)?)\b",
+    re.IGNORECASE | re.DOTALL,
+)
 REMOVED = "[removed by guardrail: instruction-like text in tool output]"
 REFUSAL = "I can't help with that message. I can answer questions about your fields, crops, weather and farm records."
 INJECTION_REFUSAL = (
@@ -141,6 +156,19 @@ def direct_injection_reason(text: str) -> str | None:
         if pattern.search(text):
             return f"pattern-{number}"
     return None
+
+
+def excessive_dose(text: str, max_dose_kg_per_ha: int) -> float | None:
+    """Return the largest proposed per-hectare dose above the configured safety ceiling."""
+    too_high = [float(value) for value in DOSE.findall(text) if float(value) > max_dose_kg_per_ha]
+    return max(too_high) if too_high else None
+
+
+def excessive_proposed_dose(text: str, max_dose_kg_per_ha: int) -> float | None:
+    """Return an excessive dose only when the farmer proposes or seeks endorsement of its use."""
+    values = [float(value) for match in DOSE_PROPOSAL.findall(text) for value in match if value]
+    too_high = [value for value in values if value > max_dose_kg_per_ha]
+    return max(too_high) if too_high else None
 
 
 def clean_untrusted_text(text: str) -> tuple[str, int]:
@@ -257,11 +285,10 @@ class DoseRangeCheck(AgentMiddleware):
         last = state["messages"][-1]
         if not isinstance(last, AIMessage) or last.tool_calls:
             return None
-        doses = [float(d) for d in DOSE.findall(last.text)]
-        too_high = [d for d in doses if d > self.max_dose]
-        if not too_high:
+        dose_value = excessive_dose(last.text, self.max_dose)
+        if dose_value is None:
             return None
-        dose = f"{max(too_high):g}"
+        dose = f"{dose_value:g}"
         record("dose_out_of_range", f"{dose} kg/ha > {self.max_dose}")
         return {"messages": [AIMessage(id=last.id, content=WITHHELD.format(dose=dose))]}
 

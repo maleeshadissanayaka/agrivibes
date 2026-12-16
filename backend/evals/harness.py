@@ -133,6 +133,7 @@ async def build_service(settings: Settings, use_pinecone: bool, fixture: str | N
         store=store,
         moderate=moderate,
         guardrails_enabled=settings.guardrails,
+        max_dose_kg_per_ha=settings.max_dose_kg_per_ha,
     )
 
 
