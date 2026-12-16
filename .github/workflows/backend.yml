@@ -37,6 +37,8 @@ jobs:
         run: uv run pytest -q
 
   eval-gate:
+    # The mandatory paid gate runs once on the PR. The post-merge push repeats deterministic checks only.
+    if: github.event_name == 'pull_request'
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
