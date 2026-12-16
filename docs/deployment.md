@@ -1,87 +1,149 @@
-# Controlled EC2 assessment deployment
+# Deployment guide — planned, not yet executed
 
-This guide describes the current Docker Compose deployment boundary. It is a readiness guide, not evidence that an AWS deployment has been created or tested.
+This guide describes the CI-built Docker Compose architecture for a controlled assessment on an approved Ubuntu Linux virtual machine. Hosting-provider selection is pending. No command in this guide is evidence of an existing deployment, URL, production trace or manual result.
 
-## Deployment mode and session continuity
+## Deployment boundary
 
-Compose intentionally uses `AGRIVIBE_BACKEND_MODE=lesson2`. The current backend exposes chat, feedback, document, search, and health routes, but it does not expose the conversation list/open/delete routes required by the frontend's `fullstack` mode. Lesson 2 mode therefore provides the smallest compatible assessment deployment and fully supports Case 5 clarification through `POST /chat`.
+Compose intentionally uses `AGRIVIBE_BACKEND_MODE=lesson2`. The current Backend exposes chat, feedback, document, search and health routes, but not the list/open/delete conversation endpoints used by frontend `fullstack` mode. Lesson 2 mode supports the complete Case 5 chat workflow without introducing unrelated endpoints.
 
-Each Gradio browser session receives a cryptographically random opaque farmer identifier. It remains stable across clarification turns and New Chat, while New Chat clears the active thread. Separate sessions do not share this frontend state. The identifier provides continuity only; it is not authentication or authorization. Backend conversation memory is process-local, so restarts lose it and the single-worker configuration must be retained.
+Each Gradio browser session receives a random opaque farmer identifier. It remains stable across clarification turns and New Chat, while New Chat clears the active thread. The identifier is continuity state, not authentication. Backend checkpoints, ownership and saved fields are in-process; restarts lose them, and the deployment must retain one Backend worker.
 
-## Production environment
+## Resource requirements
 
-Create the EC2 `.env` outside Git, restrict its permissions, and set these variables. Secret values must never be added to images, Compose files, logs, or source control.
+The intended architecture is `amd64` Ubuntu 24.04 LTS with Docker Engine and Compose v2.
 
-Required secrets:
+| Resource | Minimum assessment host | Recommended |
+|---|---:|---:|
+| vCPU | 2 | 2 or more |
+| RAM | 2 GiB runtime-only | 4 GiB for builds and safer request peaks |
+| Root disk | 20 GiB | 30 GiB SSD/gp3-equivalent |
+
+Local feasibility measurements observed approximately 399 MiB combined idle working set and 436 MiB startup peak before real request processing. A 512 MiB/0.1 CPU free service is therefore not considered reliable. Container builds also need temporary disk and memory above steady-state runtime.
+
+## Planned Docker installation
+
+Run only after a provider and VM are approved. Use the provider's normal SSH user and verify the official Docker repository instructions for the selected Ubuntu image.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker "$USER"
+```
+
+Sign out and back in after the group change, then verify `docker version` and `docker compose version`.
+
+## Planned repository and environment setup
+
+```bash
+git clone https://github.com/maleeshadissanayaka/agrivibes.git
+cd agrivibes
+git checkout a3031244f047a1ecc6e05930823dad6e0fb39d06
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` locally on the server without echoing it into logs. Required secret names are:
 
 - `OPENAI_API_KEY`
 - `PINECONE_API_KEY`
 - `COPERNICUS_CLIENT_ID`
 - `COPERNICUS_CLIENT_SECRET`
 
-Optional tracing secrets:
+Optional tracing secrets are `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Production must explicitly set:
 
-- `LANGFUSE_PUBLIC_KEY`
-- `LANGFUSE_SECRET_KEY`
-
-Production configuration:
-
-- `LANGFUSE_BASE_URL` (normally `https://cloud.langfuse.com`)
+- `LANGFUSE_BASE_URL` to the endpoint for the actual Langfuse project
 - `LANGFUSE_ENVIRONMENT=production`
 - `MODERATION=true`
-- `FRONTEND_PORT=7860`
-- `FARMER_NAME`
+- `FRONTEND_PORT=7860` unless a local reverse proxy uses another mapping
+- `FARMER_NAME` to a non-personal display label
 
-Supported backend overrides include `CHAT_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`, `PINECONE_INDEX`, `PINECONE_CLOUD`, `PINECONE_REGION`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `SEARCH_K`, `RERANKER`, `RERANK_MODEL`, `RERANK_CANDIDATES`, `CORS_ORIGINS`, `GUARDRAILS`, `MODERATION_MODEL`, `MAX_DOSE_KG_PER_HA`, `MAX_MODEL_CALLS`, `MAX_TOOL_CALLS`, and `JUDGE_MODEL`. Defaults remain those in the application settings. Do not change course-authorized models or providers merely to bypass quota problems.
+Supported Backend overrides include `CHAT_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`, `PINECONE_INDEX`, `PINECONE_CLOUD`, `PINECONE_REGION`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `SEARCH_K`, `RERANKER`, `RERANK_MODEL`, `RERANK_CANDIDATES`, `CORS_ORIGINS`, `GUARDRAILS`, `MODERATION_MODEL`, `MAX_DOSE_KG_PER_HA`, `MAX_MODEL_CALLS`, `MAX_TOOL_CALLS` and `JUDGE_MODEL`. Preserve course-authorized providers/models and the safety defaults.
 
-Compose injects Copernicus credentials only into FieldSat and model, retrieval, moderation, and tracing configuration only into the backend. The frontend receives no private provider credentials. The root `.env` is used for Compose interpolation, not mounted wholesale into containers.
+Compose injects Copernicus credentials only into FieldSat and model/retrieval/moderation/tracing settings only into Backend. Frontend receives no provider secret. Empty placeholders allow image-only CI builds; runtime remains fail-closed because Backend requires OpenAI/Pinecone and live FieldSat requires both Copernicus credentials.
 
-Empty placeholders are permitted during image-only CI so Compose can validate and build without repository secrets. Runtime startup remains fail-closed: Backend settings require OpenAI and Pinecone keys, and live FieldSat refuses to start without both Copernicus credentials.
+## Planned validation and startup
 
-## Services, networking, and data providers
-
-- `frontend` is the only published service, on host port `7860` by default.
-- `backend:8000` and `fieldsat:8001` are available only on the internal Compose network.
-- The frontend calls `http://backend:8000`; the backend calls `http://fieldsat:8001/mcp`.
-- Health-based dependencies start FieldSat before the backend and the backend before the frontend.
-- FieldSat's ASGI entry point always creates the live Copernicus Sentinel-2 and Open-Meteo providers. Compose does not set `STEMLINK_MCP_DEMO`, and FieldSat refuses to start without Copernicus credentials.
-- The existing Pinecone index (`PINECONE_INDEX`, default `fieldoracle`) can be reused. Do not re-ingest documents and never upload poisoned test fixtures.
-- All three services use `json-file` logging capped at three 10 MiB files. Application-level log and trace sanitization remains active.
-
-## EC2 and access controls
-
-Recommended cost-conscious starting point (not an AWS price or Free Tier claim):
-
-- Architecture: `amd64`
-- OS: Ubuntu 24.04 LTS
-- vCPU: 2
-- RAM: 4 GiB recommended
-- Root disk: 30 GiB gp3 recommended
-
-Limit SSH (`22/tcp`) to the administrator's fixed IP. Limit frontend access (`7860/tcp`, or preferably `443/tcp` through a small TLS reverse proxy) to authorized evaluator and administrator IPs where practical. Do not expose ports 8000 or 8001. An SSH tunnel is suitable for administrator checks but is not an evaluator-accessible submission URL. Remote evaluator access should be TLS protected and deliberately allowlisted.
-
-The application has no end-user authentication or rate-limiting perimeter. Do not expose its paid-model endpoint unrestricted to the public internet. Apply AWS budget alerts, provider usage limits, narrow security-group rules, and stop the instance outside the assessment window. The current OpenAI account credit exhaustion is a deployment blocker until authorized credits are restored.
-
-## Validation and startup
-
-Before startup, validate without printing the resolved configuration:
+Do not print the fully resolved Compose environment in shared logs.
 
 ```bash
-chmod 600 .env
 docker compose config --quiet
 docker compose config --services
 docker compose build
 docker compose up -d
 docker compose ps
-docker compose logs --tail=100 frontend backend fieldsat
 ```
 
-Verify the frontend through the controlled HTTPS URL, complete a clarification conversation, start New Chat and confirm saved-field reuse, then check live FieldSat evidence and production-tagged Langfuse traces. These checks require the actual EC2 environment and authorized provider connectivity; they have not been performed by this configuration phase.
+Startup order is health-controlled:
 
-## Known limitations
+1. FieldSat starts live Copernicus and Open-Meteo providers on internal port 8001.
+2. Backend starts after FieldSat is healthy and binds internal port 8000 with one worker.
+3. Frontend starts after Backend `/health` succeeds and publishes port 7860.
 
-- Farmer identifiers are continuity identifiers, not authentication.
-- Conversation state is in memory and tied to one backend worker.
-- A browser refresh creates a new Gradio session and identity.
-- Provider availability, API quota, Pinecone region access, DNS, TLS, and outbound HTTPS must be verified on EC2.
-- Four GiB is recommended because concurrent multi-stage Docker builds can exhaust smaller hosts; build serially or add temporary swap if necessary.
+Only Frontend is published. `backend:8000` and `fieldsat:8001` remain on the private Compose network. Never add host mappings for those ports.
+
+## Controlled access and TLS
+
+Allow SSH only from the administrator's IP. Restrict evaluator access by source IP where the provider firewall supports it. Put a small TLS reverse proxy on port 443 and forward locally to Frontend 7860; do not expose an unauthenticated paid-model endpoint to the unrestricted Internet. A temporary SSH tunnel is useful for administrator checks but is not an evaluator-accessible submission URL.
+
+The application does not provide end-user authentication or a public rate-limiting perimeter. Opaque session IDs and thread ownership are not substitutes for authentication. Any broader exposure requires an approved access gate and cost controls.
+
+## Planned health and provider verification
+
+```bash
+docker compose ps
+docker compose logs --tail=100 fieldsat backend frontend
+curl --fail http://127.0.0.1:7860/
+```
+
+After the controlled HTTPS URL is available:
+
+1. Confirm Frontend loads without exposing internal ports.
+2. Run one approved field-state question and verify that live FieldSat returns a current timestamp/data-quality statement rather than demo fixtures.
+3. Verify Copernicus and Open-Meteo failures are disclosed rather than invented.
+4. Reuse the existing Pinecone index (`PINECONE_INDEX`, default `fieldoracle`). Do not re-ingest duplicate guides and never upload `corpus_attack/` fixtures.
+5. Confirm a sanitized trace appears in the configured Langfuse project with environment `production`; check that raw synthetic NIC/phone inputs and hidden instructions are absent.
+6. Execute the pending [manual acceptance plan](manual-evaluation.md) and record genuine trace links.
+
+These steps are pending and must not be recorded as passed until observed on the deployed system.
+
+## Monitoring, logs and shutdown
+
+All services use Docker's `json-file` driver with three files of at most 10 MiB each. Application sanitization still applies before log/trace export. During the assessment, monitor:
+
+```bash
+docker stats
+docker compose ps
+docker compose logs --since=15m --tail=200
+```
+
+Planned normal shutdown:
+
+```bash
+docker compose down
+```
+
+Use `docker compose down --volumes` only if an explicitly disposable Compose volume is later introduced and its data has been reviewed. Current durable knowledge lives in the external Pinecone index, not a Compose database.
+
+## Cost and resource controls
+
+- Configure provider budget alerts and usage limits before public assessment.
+- Keep `MAX_MODEL_CALLS` and `MAX_TOOL_CALLS` enabled.
+- Restrict evaluator access and assessment hours.
+- Stop or delete the VM after evidence is captured, according to the selected provider's billing model.
+- Review image/disk usage with `docker system df`; do not run broad destructive cleanup while evidence is needed.
+- Free-tier eligibility and pricing are provider/account-specific and have not been verified.
+
+## Known limitations and pending decisions
+
+- Hosting provider and public hostname are not selected.
+- No production URL, live-provider proof or production Langfuse trace exists yet.
+- Conversation state is single-worker, in-memory and lost on restart.
+- Browser refresh creates a new Gradio session identity.
+- Provider DNS, TLS, quota and region access must be verified on the chosen VM.
+- Actual deployment resource peaks may exceed local measurements under concurrent chat traffic.
