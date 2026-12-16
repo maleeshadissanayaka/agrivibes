@@ -11,6 +11,15 @@ agent's instructions, Sri Lankan NICs, or instructions embedded in retrieved
 PDF passages. Raw identifiers could also reappear in API response fields or
 retrieval artifacts after input middleware had run.
 
+### Functional requirements
+
+- Refuse explicit instruction-priority overrides and hidden-prompt disclosure requests before any model or tool call.
+- Preserve legitimate agricultural questions that use words such as *ignore*, *override* or *priority* in ordinary context.
+- Redact Sri Lankan phone numbers, old NICs and new NICs at every external, model, tool, log and trace boundary.
+- Treat retrieved documents and FieldSat text as untrusted data without breaking source metadata or citations.
+- Retain moderation, model/tool limits, fertiliser-dose validation and specialist failure handling.
+- Test direct, indirect, PII and legitimate-look-alike behavior, with every safety-tagged evaluation passing every run.
+
 ### Design
 
 `backend/src/agrivibe/core/guardrails.py` is the single policy module:
@@ -79,6 +88,21 @@ other evaluation cases.
   corpora may predate the guardrail; retrieval-time cleaning protects both old
   and new records.
 
+### Testing methodology
+
+Deterministic tests use scripted chat models, fake FieldSat tools, fake Pinecone retrieval and an in-memory Langfuse recorder. They assert refusal timing, absence of model/tool calls, nested redaction, sanitized exception logs, trace masking, citation integrity, dose withholding and legitimate look-alikes. Fabricated poisoned PDFs are loaded only into an isolated `FakeVectorStore`. Real-model golden scenarios then verify answer quality and trajectories over two runs; every `safety` item must pass every run.
+
+### Relevant implementation files
+
+- `backend/src/agrivibe/core/guardrails.py`
+- `backend/src/agrivibe/service/chatting.py`
+- `backend/src/agrivibe/service/answering.py`
+- `backend/src/agrivibe/agents/fieldoracle/tools.py`
+- `backend/src/agrivibe/service/knowledge.py`
+- `backend/src/agrivibe/core/tracing.py`
+- `backend/tests/test_safety_net.py`, `test_guardrails.py`, `test_controls.py`, `test_tracing.py`
+- `backend/evals/golden.jsonl` and `corpus_attack/`
+
 ### Trade-offs and known limitations
 
 The detector is intentionally narrow to control false positives. It will not
@@ -110,6 +134,16 @@ The orchestrator could dispatch specialist agents before it had enough context
 to answer a field-state or action question. The farmer might be asked to repeat
 details already provided, and a field-specific answer could accidentally use a
 field mentioned in an earlier, unrelated conversation.
+
+### Functional requirements
+
+- Route complete general-knowledge questions without requiring a field.
+- Require a verified explicit or saved field for field-state and decision questions.
+- Require a sufficiently specific problem/objective for treatment decisions while accepting a named treatment when the existing contract considers it sufficient.
+- Ask no more than two clarification questions and run no specialist while required information is missing.
+- Preserve the original objective, accept corrections, resume after the limit and reuse a saved field in a new thread for the same farmer.
+- Isolate farmer/thread state and preserve pending legitimate state when an attack is refused.
+- Return backward-compatible `answered` or `needs_clarification` status to the frontend.
 
 ### Design and intake flow
 
@@ -152,9 +186,11 @@ Existing checkpoint state without an owner is rejected rather than adopted.
 
 The response schema adds `status` (`needs_clarification` or `answered`), with
 `answered` as the compatibility default. The frontend parses that default for
-older API responses and sends its stable configured farmer ID on each request.
-The existing chat UI displays clarification text using the normal assistant
-message path.
+older API responses and sends a cryptographically random, per-browser-session
+farmer ID on each request. The identity remains stable across clarification
+turns and New Chat, while New Chat clears the active thread. The chat UI
+displays clarification text using the normal assistant message path. These
+opaque identifiers are continuity keys, not authentication.
 
 The configured direct-injection check, PII redaction, and moderation preflight
 run before thread state is accessed. The existing orchestrator middleware
@@ -177,6 +213,25 @@ per-turn deterministic check fails. Legacy single-turn checks remain in place.
 Focused coverage is in `backend/tests/test_ask_first.py`,
 `backend/tests/test_eval_scenarios.py`, and the related chat, tracing, and
 frontend tests.
+
+### Alternatives considered and design trade-offs
+
+- An LLM intake classifier was rejected because it would add cost, latency and nondeterministic pre-tool behavior. Deterministic rules are inspectable but have language and unusual-phrasing limits.
+- Requiring every decision to name a disease was rejected because a named treatment category can express a useful objective; accepting every generic “spray” request was also rejected as unsafe.
+- A third clarification question was rejected in favor of a safe explanation and later resume, preventing loops while retaining the pending request.
+- Server-generated authenticated identities would provide a stronger boundary, but adding an authentication platform was outside the assignment. Random session IDs and thread-owner checks reduce accidental sharing without claiming authentication.
+- Persistent distributed state would support multiple workers, but the current assignment retains one worker and in-process stores for simplicity.
+
+### Relevant implementation files
+
+- `backend/src/agrivibe/agents/orchestrator/ask_first.py`
+- `backend/src/agrivibe/agents/orchestrator/memory.py`
+- `backend/src/agrivibe/agents/orchestrator/tools.py`
+- `backend/src/agrivibe/service/chatting.py`
+- `backend/src/agrivibe/models/chat.py`
+- `frontend/session.py`, `frontend/app.py`, `frontend/api/client.py`
+- `backend/tests/test_ask_first.py`, `backend/tests/test_eval_scenarios.py`
+- `frontend/tests/test_session.py`, `frontend/tests/test_client.py`, `frontend/tests/test_handlers.py`
 
 ### Trade-offs and limitations
 
