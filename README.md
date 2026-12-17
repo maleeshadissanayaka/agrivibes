@@ -2,7 +2,7 @@
 
 AgriVibe is a multi-agent paddy advisory assistant for Sri Lankan farmers. It combines agricultural documents, live field imagery, weather evidence and conversation context before producing a recommendation. The project addresses a practical failure mode in agricultural assistants: answering an underspecified question such as “Should I spray?” too early, or following unsafe instructions embedded in a prompt or retrieved document.
 
-Cloud deployment evidence must be read by commit. The application was previously deployed at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` on commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`. The repaired fix branch `fix/production-evaluation-findings` has not been deployed until a successful mandatory evaluation and merge/deployment authorization.
+Cloud deployment evidence must be read by commit. The live production application is deployed at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` on commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` with public authenticated HTTPS access (Caddy TLS + Basic Auth, Fail2ban authentication protection, Nginx internal rate limiting verified with 12 of 25 requests blocked, and administrator-only SSH). Copernicus and Langfuse credentials were rotated (old credentials revoked), and live satellite, weather, Langfuse trace ingestion, and external browser access are verified. The repaired fix branch `fix/production-evaluation-findings` (`4c5ca63`, 223 deterministic tests, 0.90 Phase 39 score, 13/16 safety) failed the mandatory safety gate, so PR #5 remains unmerged and undeployed. Demo video: <https://drive.google.com/file/d/1Hx26czTntstBKCkZnXYgzAqVFBHz43M5/view?usp=sharing>.
 
 ## Features
 
@@ -65,7 +65,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Open <http://localhost:7860>. Stop it with `docker compose down`. These commands have been validated/build-tested in CI; no cloud deployment has been executed.
+Open <http://localhost:7860> locally. Stop it with `docker compose down`. For the live Azure assessment deployment (`https://agrivibe-stemlink.eastus.cloudapp.azure.com`, commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`) and its Caddy/Fail2ban/Nginx hardening, see [the deployment guide](docs/deployment.md).
 
 ## Native development
 
@@ -173,7 +173,6 @@ Final CI evidence: [Backend workflow run 49457878078](https://github.com/maleesh
 - Conversation, ownership and saved-field state are in-process, single-worker and lost on restart.
 - Browser refresh creates a new Gradio session identity.
 - Deterministic English-language security/intake patterns cannot cover every paraphrase, language or obfuscation.
-- The application has no end-user authentication or public rate-limiting perimeter.
+- The application core has no in-app user authentication or rate limiter; the Azure deployment enforces Caddy HTTPS + Basic Auth, Fail2ban authentication protection, and Nginx internal rate limiting (`12 of 25` requests blocked in testing) with SSH restricted to the administrator IP.
 - Model output has normal run-to-run quality variance.
-- Live satellite, weather, Pinecone and tracing behavior was verified on deployed commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` during Phase 29; post-repair Azure verification remains unexecuted because PR #5 failed mandatory safety.
-- Evaluator IP authorization for the Azure VM (`agrivibe-vm`) remains pending.
+- Live satellite, weather, Pinecone, external browser access, and Langfuse trace ingestion are verified on deployed commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` (after Copernicus and Langfuse credential rotation); post-repair Azure verification remains unexecuted because PR #5 (`4c5ca63`) failed the mandatory safety gate (13/16 safety).

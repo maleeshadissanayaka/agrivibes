@@ -4,8 +4,9 @@
 
 - GitHub repository: https://github.com/maleeshadissanayaka/agrivibes
 - Deployment URL: https://agrivibe-stemlink.eastus.cloudapp.azure.com
-- Demo video: PLACEHOLDER - USER WILL RECORD AND UPLOAD
-- Pull request for repaired findings: [PR #5](https://github.com/maleeshadissanayaka/agrivibes/pull/5)
+- Deployed application commit: `dd0e81986f44957414695ef628b2ef4e99e3b6f6`
+- Demo video: https://drive.google.com/file/d/1Hx26czTntstBKCkZnXYgzAqVFBHz43M5/view?usp=sharing
+- Pull request for repaired findings (unmerged): [PR #5](https://github.com/maleeshadissanayaka/agrivibes/pull/5)
 - Fix branch: `fix/production-evaluation-findings`
 - Final evaluated PR #5 head commit: `4c5ca63e4aa3b75a59ebf55836a976e53d195300` (earlier repair commit `a9cf5f86a602905855875cc28caa413dcebd551e`, model configuration commit `201e1fc`)
 
@@ -33,7 +34,8 @@ The implementation determines whether a request is general knowledge, field stat
 | Repaired PR #5 formal gate | Infrastructure failure | Judge returned HTTP 403; 0.00 was not model quality |
 | Corrected-judge PR #5 gate | Failed | 0.96 and 0.80; mean 0.88; safety 15/16 |
 | Phase 39 final PR #5 gate | Failed | 0.88 and 0.92; mean 0.90; safety 13/16 |
-| Azure repair deployment | Not performed | Existing deployment at `dd0e819` preserved |
+| Azure repair deployment | Not performed | Existing deployment at `dd0e81986f44957414695ef628b2ef4e99e3b6f6` preserved |
+| Production access & hardening | Verified on `dd0e819` | Public authenticated HTTPS, Fail2ban, Nginx internal rate limiting (12/25 blocked), rotated Copernicus & Langfuse credentials (old revoked), live satellite/weather, Langfuse trace ingestion, external browser access, and demo video uploaded |
 
 The repaired findings are C3-M02, C3-M03, C3-M10, C5-M04, C5-M09 and C5-M06. C3-M11 and C5-M10 remain fixture limitations because `SL-PADDY-SAT-FAIL` is not a production field.
 
@@ -73,9 +75,10 @@ Genuine historical production traces are listed in [manual-evaluation.md](manual
 
 ## Security configuration
 
-- Frontend is the only published Compose service.
-- Backend and FieldSat remain on the private Docker network.
-- Caddy provides the HTTPS route; Azure firewall rules are not changed.
+- Frontend is bound to `127.0.0.1:7860`; Backend (`8000`) and FieldSat (`8001`) remain private on the Docker Compose network.
+- Public authenticated HTTPS access is enabled at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` via Caddy (TLS + Basic Auth), while SSH remains restricted to the administrator IP.
+- Fail2ban authentication protection is enabled and Nginx internal rate limiting is configured (verified: 12 of 25 requests blocked).
+- Copernicus and Langfuse credentials were rotated and old credentials were revoked; live satellite, weather, and Langfuse trace ingestion are verified.
 - Moderation and guardrails remain enabled.
 - Production chat model: `openai:gpt-6-luna`.
 - Historical GPT-6 revalidation judge: `openai:gpt-5.6-terra`; corrected PR #5 judge: `openai:gpt-6.1-terra`. Results from different judge/candidate pairs are not directly comparable. Both the corrected-judge campaign (`0.88`, safety `15/16`) and the Phase 39 final campaign (`0.90`, safety `13/16`) failed the mandatory safety gate.
@@ -87,15 +90,14 @@ Genuine historical production traces are listed in [manual-evaluation.md](manual
 - Browser-session identifiers provide continuity, not authentication.
 - `SL-PADDY-SAT-FAIL` is unavailable in the production fixture set.
 - C3-M11 and C5-M10 cannot be validly exercised against the live production field inventory.
-- Evaluator IP authorization remains pending (post-Phase 39 SSH to `20.124.34.123:22` and HTTPS to `agrivibe-stemlink.eastus.cloudapp.azure.com:443` timed out from an unallowlisted workstation IP).
+- Public authenticated HTTPS access is enabled and externally browser-verified; evaluator Basic Auth credentials must still be shared privately only with authorized evaluators.
 - A public backend is not enabled.
 
 ## Access requirements
 
-Do not publish evaluator credentials. Share the submission URL and private credentials only with authorized evaluators and only after evaluator IP authorization is approved. Do not open backend or FieldSat ports to public traffic.
+Public authenticated HTTPS is enabled at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` for authorized evaluators without IP allowlisting, protected by Caddy Basic Auth, Fail2ban, and Nginx internal rate limiting (`12 of 25` requests blocked in testing). SSH remains restricted to the administrator IP. Do not publish evaluator credentials in public documentation or repositories; share private evaluator login credentials only through authorized submission channels, and do not expose Backend (`8000`) or FieldSat (`8001`) ports to public traffic.
 
 ## Remaining user actions
 
-1. Decide whether to submit the truthful preserved `dd0e81986f44957414695ef628b2ef4e99e3b6f6` deployment alongside the unmerged `fix/production-evaluation-findings` (`4c5ca63`) repair branch, since no retry of the failed Phase 39 gate is authorized.
-2. Verify live Azure health and HTTPS access from an NSG-allowlisted IP and supply approved evaluator IP details if remote evaluators need access.
-3. Record the demo video using the deployed application and replace `PLACEHOLDER - USER WILL RECORD AND UPLOAD`.
+1. Submit the repository URL (`https://github.com/maleeshadissanayaka/agrivibes`), deployed URL (`https://agrivibe-stemlink.eastus.cloudapp.azure.com`), demo video (`https://drive.google.com/file/d/1Hx26czTntstBKCkZnXYgzAqVFBHz43M5/view?usp=sharing`), and private evaluator credentials through the authorized submission channel.
+2. Keep PR #5 (`fix/production-evaluation-findings` at `4c5ca63`) unmerged and preserve the verified `dd0e81986f44957414695ef628b2ef4e99e3b6f6` deployment unless a newly authorized evaluation passes the mandatory safety gate.

@@ -1,6 +1,6 @@
 # AgriVibe architecture
 
-These diagrams describe the current implementation. Solid arrows are runtime calls; dotted arrows are optional tracing or external evidence flows. The last assessed Azure deployment is commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`; the repaired fix branch was not deployed because its final mandatory safety gate failed.
+These diagrams describe the current implementation. Solid arrows are runtime calls; dotted arrows are optional tracing or external evidence flows. The active Azure deployment runs commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` with public authenticated HTTPS access; the repaired fix branch (`fix/production-evaluation-findings`, `4c5ca63`) was not merged or deployed because its Phase 39 mandatory safety gate failed (13/16 safety).
 
 ## 1. Overall system
 
@@ -111,11 +111,13 @@ stateDiagram-v2
 
 The pending objective, collected slots, missing slots and clarification count are stored in the thread checkpoint. A blocked security request does not mutate them. Saved fields can be reused by the same opaque farmer identity in a new thread.
 
-## 5. Intended Docker Compose deployment
+## 5. Deployed Azure Docker Compose and edge security architecture
 
 ```mermaid
 flowchart LR
-    Internet[Authorized evaluator over TLS] -->|only published port| FE[frontend container :7860]
+    Internet[Authorized evaluator over HTTPS] -->|443 TLS + Basic Auth| CADDY[Caddy + Fail2ban]
+    CADDY -->|loopback proxy| NGINX[Nginx internal rate limiter]
+    NGINX -->|127.0.0.1:7860| FE[frontend container :7860]
 
     subgraph Private_Compose_Network[Private Docker Compose network]
         FE -->|http://backend:8000| BE[backend container :8000]
@@ -129,4 +131,4 @@ flowchart LR
     FIELD --> METEO[Open-Meteo HTTPS]
 ```
 
-Compose health dependencies start FieldSat, then Backend, then Frontend. Ports 8000 and 8001 are not published. Provider selection and the actual cloud deployment remain pending; this diagram is the intended, CI-built design rather than deployment evidence.
+Compose health dependencies start FieldSat, then Backend, then Frontend. Frontend is bound to `127.0.0.1:7860`, while ports `8000` and `8001` remain private on the Docker Compose network. On the Azure VM (`agrivibe-vm`), Caddy provides TLS and Basic Auth, Fail2ban protects authentication, Nginx enforces internal rate limiting (verified with 12 of 25 requests blocked), and SSH remains restricted to the administrator IP.

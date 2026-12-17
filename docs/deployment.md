@@ -89,9 +89,15 @@ Only Frontend is published. `backend:8000` and `fieldsat:8001` remain on the pri
 
 ## Controlled access and TLS
 
-Allow SSH only from the administrator's IP. Restrict evaluator access by source IP where the provider firewall supports it. Put a small TLS reverse proxy on port 443 and forward locally to Frontend 7860; do not expose an unauthenticated paid-model endpoint to the unrestricted Internet. A temporary SSH tunnel is useful for administrator checks but is not an evaluator-accessible submission URL.
+SSH (`22`) remains restricted to the administrator IP. Public authenticated HTTPS access is enabled at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` for commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`:
 
-The application does not provide end-user authentication or a public rate-limiting perimeter. Opaque session IDs and thread ownership are not substitutes for authentication. Any broader exposure requires an approved access gate and cost controls.
+- **Caddy** terminates TLS on port 443 and enforces Basic Auth (`stemlink-evaluator` with bcrypt) while stripping `Authorization` before proxying upstream.
+- **Fail2ban** protects against repeated failed authentication attempts.
+- **Nginx internal rate limiting** throttles excessive requests behind Caddy (verified with `12 of 25` requests blocked) before forwarding to Gradio on `127.0.0.1:7860`.
+- **Private services**: Backend (`8000`) and FieldSat (`8001`) remain private on the Docker Compose network; `compose.secure.yaml` binds Gradio strictly to `127.0.0.1:7860`.
+- **Credential rotation & live verification**: Copernicus and Langfuse credentials were rotated and old credentials were revoked; live satellite/weather responses, Langfuse trace ingestion, and external browser access are verified. Demo video: <https://drive.google.com/file/d/1Hx26czTntstBKCkZnXYgzAqVFBHz43M5/view?usp=sharing>.
+
+The application core does not provide end-user authentication or an in-app rate-limiting perimeter; opaque session IDs and thread ownership are continuity/isolation controls, not authentication.
 
 ## Planned health and provider verification
 
@@ -141,8 +147,7 @@ Use `docker compose down --volumes` only if an explicitly disposable Compose vol
 
 ## Known limitations and pending decisions
 
-- Azure VM (`agrivibe-vm`, `20.124.34.123`) and `https://agrivibe-stemlink.eastus.cloudapp.azure.com` are deployed at `dd0e81986f44957414695ef628b2ef4e99e3b6f6` with genuine Phase 29 production Langfuse traces; the repair branch is not deployed.
-- Evaluator IP authorization remains pending; during post-Phase 39 verification from an unallowlisted workstation IP, SSH (`20.124.34.123:22`) and HTTPS (`agrivibe-stemlink.eastus.cloudapp.azure.com:443`) timed out.
+- Azure VM (`agrivibe-vm`, `20.124.34.123`) and `https://agrivibe-stemlink.eastus.cloudapp.azure.com` are deployed at `dd0e81986f44957414695ef628b2ef4e99e3b6f6` with public authenticated HTTPS access (Caddy HTTPS + Basic Auth, Fail2ban, Nginx internal rate limiting verified with 12/25 blocked, administrator-only SSH), rotated Copernicus and Langfuse credentials (old revoked), verified live satellite/weather/Langfuse ingestion, external browser verification, and genuine Phase 29 production Langfuse traces; the repair branch (`4c5ca63`, PR #5) is unmerged and not deployed.
 - Conversation state is single-worker, in-memory and lost on restart.
 - Browser refresh creates a new Gradio session identity.
 - Actual deployment resource peaks may exceed local measurements under concurrent chat traffic.
