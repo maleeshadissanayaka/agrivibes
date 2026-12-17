@@ -85,7 +85,7 @@ uv run pytest -q -p no:cacheprovider
 uvx ruff check .
 ```
 
-The final verified suite contains 50 passing frontend tests, including independent sessions, identity stability, New Chat behavior, clarification continuity and backward-compatible status parsing.
+The repaired branch contains 50 passing frontend tests locally, including independent sessions, identity stability, New Chat behavior, clarification continuity and backward-compatible status parsing.
 
 ## Limitations
 

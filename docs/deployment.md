@@ -1,6 +1,6 @@
-# Deployment guide — planned, not yet executed
+# Deployment guide — Azure evidence and controlled deployment
 
-This guide describes the CI-built Docker Compose architecture for a controlled assessment on an approved Ubuntu Linux virtual machine. Hosting-provider selection is pending. No command in this guide is evidence of an existing deployment, URL, production trace or manual result.
+This guide describes the Azure deployment used for the Phase 29 production assessment and the required procedure for a later repaired branch. The existing deployment URL was `https://agrivibe-stemlink.eastus.cloudapp.azure.com`. It ran commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`, not the repaired fix branch. No update or targeted production retest is authorized unless the repaired branch passes the mandatory evaluation gate and the user separately authorizes deployment.
 
 ## Deployment boundary
 
@@ -147,3 +147,27 @@ Use `docker compose down --volumes` only if an explicitly disposable Compose vol
 - Browser refresh creates a new Gradio session identity.
 - Provider DNS, TLS, quota and region access must be verified on the chosen VM.
 - Actual deployment resource peaks may exceed local measurements under concurrent chat traffic.
+
+## Approved Azure update procedure
+
+The existing Azure deployment remains the rollback target until the repaired commit passes evaluation and receives separate deployment authorization.
+
+```powershell
+$env:PEM = "$env:USERPROFILE\Downloads\agrivibe-key.pem"
+ssh -i $env:PEM azureuser@20.124.34.123
+```
+
+On the server, preserve the current backend image and synchronize remote `main` to the approved commit. Always use the secure Compose override:
+
+```bash
+cd /home/azureuser/agrivibes
+docker compose -f compose.yaml -f /home/azureuser/.config/agrivibe/compose.secure.yaml ps
+docker compose -f compose.yaml -f /home/azureuser/.config/agrivibe/compose.secure.yaml pull
+git fetch origin
+git checkout approved-commit
+docker compose -f compose.yaml -f /home/azureuser/.config/agrivibe/compose.secure.yaml build backend
+docker compose -f compose.yaml -f /home/azureuser/.config/agrivibe/compose.secure.yaml up -d --no-deps backend
+docker compose -f compose.yaml -f /home/azureuser/.config/agrivibe/compose.secure.yaml ps
+```
+
+Do not run `pull` for or recreate FieldSat or Frontend unless the approved change explicitly requires it. Do not modify Azure firewall rules. Roll back to the preserved backend image if health, trusted HTTPS, authentication, private networking, moderation, model selection or Langfuse production tracing fails critical validation.
