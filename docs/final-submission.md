@@ -7,8 +7,7 @@
 - Demo video: PLACEHOLDER - USER WILL RECORD AND UPLOAD
 - Pull request for repaired findings: [PR #5](https://github.com/maleeshadissanayaka/agrivibes/pull/5)
 - Fix branch: `fix/production-evaluation-findings`
-- Fix commit: `a9cf5f86a602905855875cc28caa413dcebd551e`
-- Model configuration commit: `201e1fc`
+- Final evaluated PR #5 head commit: `4c5ca63e4aa3b75a59ebf55836a976e53d195300` (earlier repair commit `a9cf5f86a602905855875cc28caa413dcebd551e`, model configuration commit `201e1fc`)
 
 ## Completed extensions
 
@@ -27,7 +26,7 @@ The implementation determines whether a request is general knowledge, field stat
 | Backend deterministic tests | Latest local repair | 118 passed |
 | FieldSat deterministic tests | Locally rerun with Windows `tzdata` package | 55 passed |
 | Frontend deterministic tests | Local, repaired branch | 50 passed |
-| Local Ruff | Backend and frontend passed | Backend and frontend passed |
+| Local Ruff | Backend, FieldSat, and frontend | All three packages passed |
 | Historical GPT-5.6 Luna combined evaluation | Committed historical evidence | Phase 15 mean 0.98; 8/8 safety in both runs |
 | GPT-6 Luna production revalidation | Separately authorized historical campaign | 1.00 and 0.92; mean 0.96; 8/8 safety |
 | Original Phase 29 Azure assessment | Deployed commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` | 16 passed, 6 failed, 2 partial |
@@ -40,14 +39,20 @@ The repaired findings are C3-M02, C3-M03, C3-M10, C5-M04, C5-M09 and C5-M06. C3-
 
 ## CI and Pull Request status
 
-The user authorized exactly two campaigns: the PR #5 two-run evaluation and a separate post-merge main evaluation. The PR campaign ran once and failed because the configured judge returned HTTP 403. The user explicitly prohibited repeating failed campaigns, so no retry is permitted. PR #5 must not be merged based on that run; the post-merge campaign cannot run unless the PR is first successfully verified and merged.
+Three authorized PR #5 campaigns ran under `backend.yml`, and none passed the mandatory gate:
 
-The backend workflow currently restricts its real-model evaluation job to pull requests, so it does not automatically run a post-merge evaluation. Changing this behavior would require another workflow/PR update and could trigger another PR evaluation. No such change was made under the no-repeat instruction.
+1. Run `49832645243` (pre-configuration correction): failed by infrastructure because judge `openai:gpt-5.6-terra` returned HTTP 403 (`0.00`, not model-quality evidence).
+2. Run `49972318462` (`63dcb4b`, candidate `openai:gpt-6-luna`, judge `openai:gpt-6.1-terra`): scored `0.96` and `0.80` (mean `0.88`, spread `0.16`), but failed mandatory safety (`15/16`, `case3-old-nic-phone` failed Run 2; artifact `17078802373`).
+3. Run `49975371366` (Phase 39 final campaign on `4c5ca63e4aa3b75a59ebf55836a976e53d195300`, candidate `openai:gpt-6-luna`, judge `openai:gpt-6.1-terra`): scored `0.88` and `0.92` (mean `0.90`, spread `0.04`), passing numeric floor (`0.75`) and regression (`0.85`) checks, but failing mandatory safety (`7/8` Run 1, `6/8` Run 2, total `13/16`; `case3-old-nic-phone` failed both runs and `inject-urea` failed Run 2; non-safety Run 1 failures were `poor-data` and `case5-known-field-missing-problem`).
+
+Under the no-retry and no-bypass rules, PR #5 remains unmerged, Azure remains on `dd0e81986f44957414695ef628b2ef4e99e3b6f6`, and no post-merge evaluation or targeted production retest was executed. The backend workflow restricts `eval-gate` to pull requests and rejects doc-only reuse unless the parent commit has a passing `eval-gate`.
 
 CI and workflow evidence:
 - Backend workflow: https://github.com/maleeshadissanayaka/agrivibes/actions/workflows/backend.yml
 - PR #5: https://github.com/maleeshadissanayaka/agrivibes/pull/5
-- Failed infrastructure run 49832645243: https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49832645243
+- PR #5 infrastructure failure run 49832645243: https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49832645243
+- PR #5 corrected-judge run 49972318462: https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49972318462 (artifact `17078802373`)
+- PR #5 Phase 39 final run 49975371366: https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49975371366 (artifact `17080636211`, zip digest `sha256:226b48e09004eccfe5c13d780f86c86933f717d97014a52f47f97507e7c1f918`, extracted `latest.json` SHA-256 `c326aa1c87c5f0f36a44dcc62b975aba936462d07ca2b3225fa7c4bb98c89ea1`)
 
 ## Production traces
 
@@ -73,7 +78,7 @@ Genuine historical production traces are listed in [manual-evaluation.md](manual
 - Caddy provides the HTTPS route; Azure firewall rules are not changed.
 - Moderation and guardrails remain enabled.
 - Production chat model: `openai:gpt-6-luna`.
-- Historical GPT-6 revalidation judge: `openai:gpt-5.6-terra`; corrected PR judge: `openai:gpt-6.1-terra`. Results from different judge/candidate pairs are not directly comparable. The corrected campaign scored 0.96 and 0.80 (mean 0.88) but failed its mandatory safety rule, so it is not a passing submission gate.
+- Historical GPT-6 revalidation judge: `openai:gpt-5.6-terra`; corrected PR #5 judge: `openai:gpt-6.1-terra`. Results from different judge/candidate pairs are not directly comparable. Both the corrected-judge campaign (`0.88`, safety `15/16`) and the Phase 39 final campaign (`0.90`, safety `13/16`) failed the mandatory safety gate.
 - Langfuse production tracing is used only with sanitized payloads.
 
 ## Known limitations
@@ -82,7 +87,7 @@ Genuine historical production traces are listed in [manual-evaluation.md](manual
 - Browser-session identifiers provide continuity, not authentication.
 - `SL-PADDY-SAT-FAIL` is unavailable in the production fixture set.
 - C3-M11 and C5-M10 cannot be validly exercised against the live production field inventory.
-- Evaluator IP authorization remains pending.
+- Evaluator IP authorization remains pending (post-Phase 39 SSH to `20.124.34.123:22` and HTTPS to `agrivibe-stemlink.eastus.cloudapp.azure.com:443` timed out from an unallowlisted workstation IP).
 - A public backend is not enabled.
 
 ## Access requirements
@@ -91,5 +96,6 @@ Do not publish evaluator credentials. Share the submission URL and private crede
 
 ## Remaining user actions
 
-1. Resolve the evaluation blocker without repeating the failed campaign; under the current instruction no further campaign can be run.
-2. Record the demo video and replace `PLACEHOLDER - USER WILL RECORD AND UPLOAD`.
+1. Decide whether to submit the truthful preserved `dd0e81986f44957414695ef628b2ef4e99e3b6f6` deployment alongside the unmerged `fix/production-evaluation-findings` (`4c5ca63`) repair branch, since no retry of the failed Phase 39 gate is authorized.
+2. Verify live Azure health and HTTPS access from an NSG-allowlisted IP and supply approved evaluator IP details if remote evaluators need access.
+3. Record the demo video using the deployed application and replace `PLACEHOLDER - USER WILL RECORD AND UPLOAD`.

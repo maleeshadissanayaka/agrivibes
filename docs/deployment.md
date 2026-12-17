@@ -141,11 +141,10 @@ Use `docker compose down --volumes` only if an explicitly disposable Compose vol
 
 ## Known limitations and pending decisions
 
-- Hosting provider and public hostname are not selected.
-- No production URL, live-provider proof or production Langfuse trace exists yet.
+- Azure VM (`agrivibe-vm`, `20.124.34.123`) and `https://agrivibe-stemlink.eastus.cloudapp.azure.com` are deployed at `dd0e81986f44957414695ef628b2ef4e99e3b6f6` with genuine Phase 29 production Langfuse traces; the repair branch is not deployed.
+- Evaluator IP authorization remains pending; during post-Phase 39 verification from an unallowlisted workstation IP, SSH (`20.124.34.123:22`) and HTTPS (`agrivibe-stemlink.eastus.cloudapp.azure.com:443`) timed out.
 - Conversation state is single-worker, in-memory and lost on restart.
 - Browser refresh creates a new Gradio session identity.
-- Provider DNS, TLS, quota and region access must be verified on the chosen VM.
 - Actual deployment resource peaks may exceed local measurements under concurrent chat traffic.
 
 ## Approved Azure update procedure

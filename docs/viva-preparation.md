@@ -54,7 +54,7 @@ Twenty-five smoke scenarios across two runs, eight safety scenarios in every run
 
 ## 14. What score evidence is valid?
 
-Historical GPT-5.6 Luna Phase 15 evidence had mean 0.98. The separately authorized GPT-6 Luna production revalidation had mean 0.96. The repaired PR #5 campaign had HTTP 403 infrastructure failures and is not model-quality evidence.
+Historical GPT-5.6 Luna Phase 15 evidence had mean 0.98. The separately authorized GPT-6 Luna production revalidation had mean 0.96. On PR #5, run `49832645243` was an HTTP 403 judge infrastructure failure (not model-quality evidence); run `49972318462` (`gpt-6.1-terra` judge) scored 0.88 with safety 15/16 (fail); and the final Phase 39 run `49975371366` on `4c5ca63` scored 0.88 and 0.92 (mean 0.90) with safety 13/16 (fail).
 
 ## 15. What was the original Azure production assessment?
 

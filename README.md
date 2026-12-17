@@ -152,7 +152,7 @@ Final CI evidence: [Backend workflow run 49457878078](https://github.com/maleesh
 
 ## GitHub Actions
 
-- [Backend workflow](.github/workflows/backend.yml): locked install, Ruff, secret scan, 105 tests, conditional real-model evaluation, gate and result artifact.
+- [Backend workflow](.github/workflows/backend.yml): locked install, Ruff, secret scan, deterministic tests (105 on earlier `main`; 118 on the latest repair branch), conditional real-model evaluation, gate and result artifact.
 - [Frontend workflow](.github/workflows/frontend.yml): locked install, Ruff and 50 tests.
 - [FieldSat workflow](.github/workflows/fieldsat.yml): locked install, Ruff and 55 tests.
 - [Compose build workflow](.github/workflows/compose.yml): Compose validation and all image builds.
@@ -175,5 +175,5 @@ Final CI evidence: [Backend workflow run 49457878078](https://github.com/maleesh
 - Deterministic English-language security/intake patterns cannot cover every paraphrase, language or obfuscation.
 - The application has no end-user authentication or public rate-limiting perimeter.
 - Model output has normal run-to-run quality variance.
-- Live satellite, weather, Pinecone and tracing behavior still requires deployed manual verification.
-- Hosting-provider selection and cloud deployment remain pending.
+- Live satellite, weather, Pinecone and tracing behavior was verified on deployed commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` during Phase 29; post-repair Azure verification remains unexecuted because PR #5 failed mandatory safety.
+- Evaluator IP authorization for the Azure VM (`agrivibe-vm`) remains pending.
