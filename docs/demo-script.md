@@ -1,6 +1,6 @@
 # AgriVibe demonstration script (5–8 minutes)
 
-Status: the recorded/local sections are ready. Sections marked **PENDING DEPLOYMENT** must not be presented as completed evidence until an approved cloud deployment and production Langfuse project are available.
+Status: this is a truth-preserving demonstration script. The Azure URL is previously deployed evidence on commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`. The repaired branch is not deployed. Sections marked **PENDING REPAIR DEPLOYMENT** must not be presented as completed evidence until an approved campaign and production update succeed.
 
 ## Before recording
 
@@ -97,7 +97,7 @@ Show [evaluation.md](evaluation.md) and [Backend workflow 49457878078](https://g
 
 State the verified facts:
 
-- 105 Backend + 55 FieldSat + 50 Frontend = 210 tests.
+- 114 Backend + 55 FieldSat + 50 Frontend = 219 tests on the repaired branch.
 - 27 unique golden items, 25 smoke scenarios, 8 safety-tagged scenarios.
 - Final local combined mean 0.98.
 - PR #2 CI mean 0.96.
