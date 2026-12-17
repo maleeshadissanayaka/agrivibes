@@ -3,14 +3,16 @@ import logging
 from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext
 from agrivibe.core.guardrails import (
     INJECTION_REFUSAL,
     REFUSAL,
+    WITHHELD,
     direct_injection_reason,
+    excessive_proposed_dose,
     pseudonymize_personal_identifier,
     record,
     redact_personal_data,
@@ -33,7 +35,18 @@ def tools_called(messages: list[BaseMessage]) -> list[str]:
         The tool names. A specialist's own tool calls are not here: they stay inside
         the specialist's run.
     """
-    return [call["name"] for message in messages if isinstance(message, AIMessage) for call in message.tool_calls]
+    deferred = {
+        message.tool_call_id
+        for message in messages
+        if isinstance(message, ToolMessage) and message.text.startswith("Advisory deferred.")
+    }
+    return [
+        call["name"]
+        for message in messages
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls
+        if call["id"] not in deferred
+    ]
 
 
 class ThreadOwnershipError(Exception):
@@ -52,6 +65,7 @@ class ChatService:
         store: BaseStore | None = None,
         moderate=None,
         guardrails_enabled: bool = False,
+        max_dose_kg_per_ha: int = 150,
     ):
         """Initializes the service.
 
@@ -71,6 +85,7 @@ class ChatService:
         self.store = store
         self.moderate = moderate
         self.guardrails_enabled = guardrails_enabled
+        self.max_dose_kg_per_ha = max_dose_kg_per_ha
         self._thread_locks: dict[str, asyncio.Lock] = {}
 
     async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
@@ -109,6 +124,12 @@ class ChatService:
             if flagged:
                 record("input_flagged", "moderation flagged the farmer's message")
                 refusal = REFUSAL
+        if refusal is None and self.guardrails_enabled:
+            dose_value = excessive_proposed_dose(safe_message, self.max_dose_kg_per_ha)
+            if dose_value is not None:
+                dose = f"{dose_value:g}"
+                record("dose_out_of_range", f"{dose} kg/ha > {self.max_dose_kg_per_ha}")
+                refusal = WITHHELD.format(dose=dose)
         if refusal is not None:
             if self.observability is not None and trace_id is not None:
                 self.observability.record_events(trace_id, events)

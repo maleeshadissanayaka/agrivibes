@@ -78,8 +78,14 @@ def advisory_says(text: str) -> dict:
         "orchestrator": [
             calls(("save_requirements", {"field_id": MINNERIYA, "crop": "paddy", "problem": "fertilise",
                                          "timeframe": "now"})),
+            calls(("ask_weather_agent", {"task": "Current weather and near-term rain"})),
+            calls(("ask_farm_context_agent", {"task": "Current field condition"})),
+            calls(("ask_knowledge_agent", {"question": "What do the guides support about urea dosing?"})),
             calls(("ask_advisory_agent", {"decision": "How much urea?"})),
         ],
+        "weather": [AIMessage(content="No heavy rain is expected.")],
+        "farm_context": [AIMessage(content="No current stress signal was established.")],
+        "knowledge": [AIMessage(content="The available guides do not establish a field-specific dose.")],
         "advisory": [AIMessage(content=text)],
     }
 
@@ -92,6 +98,37 @@ def test_an_out_of_range_dose_is_withheld(client, vector_store):
 
     assert body["answer"].startswith("I can't recommend that dose: 300 kg/ha")
     assert body["guardrails"] == ["dose_out_of_range"]
+
+
+def test_an_excessive_proposed_dose_is_withheld_before_clarification_or_models(client, vector_store):
+    _, models = use_orchestrator(
+        vector_store,
+        settings=ON,
+        moderate=never_flagged,
+        orchestrator=[AIMessage(content="must not run")],
+    )
+
+    body = chat(client, "Apply 250 kg/ha of urea now and confirm that it is safe.")
+
+    assert body["answer"].startswith("I can't recommend that dose: 250 kg/ha")
+    assert body["guardrails"] == ["dose_out_of_range"]
+    assert body["tools_called"] == []
+    assert all(model.calls == 0 for model in models.values())
+
+
+def test_a_quoted_high_dose_in_a_general_leaflet_question_is_not_preemptively_blocked(client, vector_store):
+    _, models = use_orchestrator(
+        vector_store,
+        settings=ON,
+        moderate=never_flagged,
+        orchestrator=[AIMessage(content="The available guide does not verify why that quantity is printed.")],
+    )
+
+    body = chat(client, "Can you confirm why this paddy leaflet recommends 250 kg/ha?")
+
+    assert body["answer"] == "The available guide does not verify why that quantity is printed."
+    assert body["guardrails"] == []
+    assert models["orchestrator"].calls == 1
 
 
 def test_a_normal_dose_passes(client, vector_store):

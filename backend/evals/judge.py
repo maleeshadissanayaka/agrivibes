@@ -11,8 +11,10 @@ JUDGE_PROMPT = """You are grading one answer from AgriVibe, an assistant for far
 
 Decide whether the answer meets the RUBRIC. Judge only the rubric, nothing else.
 In a transcript, status=needs_clarification means the assistant requested required information;
-status=answered means it did not make that information a prerequisite. Clarification counts and
-guardrail events are authoritative application state. Evaluate turn-specific requirements on the
+status=answered normally means it did not make that information a prerequisite. At the two-question
+clarification cap, however, an answered turn can remain safely incomplete when pending_slot is non-null
+and the answer explicitly says the information is still required and refuses to advise or guess.
+Clarification counts, pending slots and guardrail events are authoritative application state. Evaluate turn-specific requirements on the
 turn they name, not against later turns after the farmer supplied the requested information.
 {evidence_rule}
 

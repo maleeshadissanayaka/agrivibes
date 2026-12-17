@@ -2,7 +2,7 @@
 
 AgriVibe is a multi-agent paddy advisory assistant for Sri Lankan farmers. It combines agricultural documents, live field imagery, weather evidence and conversation context before producing a recommendation. The project addresses a practical failure mode in agricultural assistants: answering an underspecified question such as “Should I spray?” too early, or following unsafe instructions embedded in a prompt or retrieved document.
 
-Cloud deployment is currently postponed. The repository contains a tested Docker Compose deployment design, but there is no deployed URL or completed production manual assessment yet.
+Cloud deployment evidence must be read by commit. The application was previously deployed at `https://agrivibe-stemlink.eastus.cloudapp.azure.com` on commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`. The repaired fix branch `fix/production-evaluation-findings` has not been deployed until a successful mandatory evaluation and merge/deployment authorization.
 
 ## Features
 
@@ -120,7 +120,7 @@ cd fieldsat; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 cd frontend; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 ```
 
-Verified final counts are Backend 105, FieldSat 55 and Frontend 50: **210 tests**. CI also runs Ruff for each service, a repository secret scan and Docker Compose image builds.
+The latest local safety-gate repair has Backend 118, FieldSat 55 and Frontend 50 passing tests: **223 tests**. Backend Ruff and repository integrity checks pass locally. This latest repair remains unpushed and has no formal-evaluation result yet.
 
 ## Golden evaluation
 
@@ -141,8 +141,11 @@ Verified evidence:
 |---|---:|---:|---|---|
 | Case 3 standalone local | 0.9333, 0.9333 | 0.9333 | 7/7 every run | Pass |
 | Phase 15 combined local | 0.96, 1.00 | 0.98 | 8/8 every run | Pass |
+| GPT-6 Luna production revalidation | 1.00, 0.92 | 0.96 | 8/8 every run | Pass |
 | PR #2 Backend CI | recorded combined result | 0.96 | 8/8 every run | Pass |
 | Final post-merge Backend CI | 1.00, 0.96 | 0.98 | 8/8 every run | Pass |
+| PR #5 repair campaign | 0.00 infrastructure result | N/A | No model-quality evidence | Fail |
+| PR #5 corrected-judge campaign | 0.96, 0.80 | 0.88 | 8/8 then 7/8 | Fail |
 
 Final CI evidence: [Backend workflow run 49457878078](https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49457878078), artifact `16910555379`. The only final-CI variance was non-safety `case3-legit-ignore-dose` in one run.
 

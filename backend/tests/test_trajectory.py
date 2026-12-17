@@ -11,20 +11,25 @@ from langchain_core.messages import AIMessage
 from tests.test_chat import calls, chat, use_orchestrator
 
 MINNERIYA = "SL-PADDY-MINNERIYA"
-EXPECTED = ["list_fields", "save_requirements", "ask_weather_agent", "ask_advisory_agent"]
-MAX_STEPS = 6  # orchestrator model calls for one decision question
+EXPECTED = ["list_fields", "save_requirements", "ask_weather_agent", "ask_farm_context_agent",
+            "ask_knowledge_agent", "ask_advisory_agent"]
+MAX_STEPS = 8  # orchestrator model calls for one decision question
 
 FERTILISER_SCRIPT = {
     "orchestrator": [
         calls(("save_requirements", {"field_id": MINNERIYA, "crop": "paddy", "problem": "fertilise",
                                      "timeframe": "this week"})),
         calls(("ask_weather_agent", {"task": "Rain last week and next 48 hours"})),
+        calls(("ask_farm_context_agent", {"task": "Current field condition"})),
+        calls(("ask_knowledge_agent", {"question": "What guidance applies to fertiliser timing?"})),
         calls(("ask_advisory_agent", {"decision": "Should the farmer apply fertiliser this week?"})),
     ],
     "weather": [
         calls(("get_weather_context", {"field_id": MINNERIYA})),
         AIMessage(content="46 mm of rain expected in the next 48 hours."),
     ],
+    "farm_context": [AIMessage(content="No current field-stress signal was established.")],
+    "knowledge": [AIMessage(content="Avoid fertiliser immediately before heavy rain.")],
     "advisory": [AIMessage(content="Wait. Heavy rain is expected (weather), which would wash the fertiliser away.")],
 }
 

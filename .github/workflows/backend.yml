@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: backend-${{ github.ref }}
@@ -37,6 +38,8 @@ jobs:
         run: uv run pytest -q
 
   eval-gate:
+    # The mandatory paid gate runs once on the PR. The post-merge push repeats deterministic checks only.
+    if: github.event_name == 'pull_request'
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -48,13 +51,26 @@ jobs:
         id: changed
         working-directory: .
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if git diff --name-only "$BASE" HEAD | grep -qE '^backend/(src|evals)/'; then
+          BASE="${BEFORE:-$PR_BASE}"
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE="$PR_BASE"; fi
+          if git diff --name-only "$BASE" HEAD | grep -qE \
+            '^(\.github/workflows/backend\.yml|backend/(src|evals)/.*|backend/(pyproject\.toml|uv\.lock))$'; then
             echo "agent=true" >> "$GITHUB_OUTPUT"
           else
+            PARENT_GATE="$(gh api "repos/$GH_REPO/commits/$BASE/check-runs" \
+              --jq '[.check_runs[] | select(.name == "eval-gate")] | sort_by(.completed_at) | last | .conclusion // ""')"
+            if [ "$PARENT_GATE" != "success" ]; then
+              echo "::error::No successful mandatory eval-gate exists for unchanged evaluated source at $BASE."
+              exit 1
+            fi
             echo "agent=false" >> "$GITHUB_OUTPUT"
-            echo "No change under backend/src or backend/evals: eval gate skipped, no tokens spent." >> "$GITHUB_STEP_SUMMARY"
+            echo "No evaluation-relevant change; reusing the successful eval-gate attached to $BASE." \
+              >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.changed.outputs.agent == 'true'
         uses: astral-sh/setup-uv@v10.3.3
@@ -81,6 +97,8 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PINECONE_API_KEY: unused
+          CHAT_MODEL: openai:gpt-6-luna
+          JUDGE_MODEL: openai:gpt-6.1-terra
         run: uv run python -m evals.run_evals --set smoke --runs 2 --no-langfuse --no-pinecone
       - name: Gate
         if: steps.changed.outputs.agent == 'true'

@@ -157,6 +157,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         store=store,
         moderate=moderate,
         guardrails_enabled=settings.guardrails,
+        max_dose_kg_per_ha=settings.max_dose_kg_per_ha,
     )
 
 

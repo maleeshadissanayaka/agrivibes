@@ -61,6 +61,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
         store=store,
         moderate=moderate,
         guardrails_enabled=bool(settings and settings.guardrails),
+        max_dose_kg_per_ha=settings.max_dose_kg_per_ha if settings else 150,
     )
     app.dependency_overrides[get_chat_service] = lambda: service
     return agent, models
