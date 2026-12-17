@@ -152,6 +152,8 @@ Use `docker compose down --volumes` only if an explicitly disposable Compose vol
 
 The existing Azure deployment remains the rollback target until the repaired commit passes evaluation and receives separate deployment authorization.
 
+As of the Phase 39 final campaign, PR #5 failed mandatory safety despite passing numeric thresholds. Therefore no repaired backend deployment was performed; the evidenced production commit remains `dd0e81986f44957414695ef628b2ef4e99e3b6f6`.
+
 ```powershell
 $env:PEM = "$env:USERPROFILE\Downloads\agrivibe-key.pem"
 ssh -i $env:PEM azureuser@20.124.34.123

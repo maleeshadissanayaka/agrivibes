@@ -120,7 +120,7 @@ cd fieldsat; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 cd frontend; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 ```
 
-The repaired branch has Backend 114, FieldSat 55 and Frontend 50 passing tests: **219 tests**. Backend and frontend Ruff checks pass locally. CI also runs Ruff for each service, a repository secret scan and Docker Compose image builds.
+The final PR repair has Backend 118, FieldSat 55 and Frontend 50 passing tests: **223 tests**. Backend Ruff and repository integrity checks pass. Its Phase 39 formal campaign scored 0.90 but failed mandatory safety, so it remains unmerged and undeployed.
 
 ## Golden evaluation
 
@@ -146,6 +146,7 @@ Verified evidence:
 | Final post-merge Backend CI | 1.00, 0.96 | 0.98 | 8/8 every run | Pass |
 | PR #5 repair campaign | 0.00 infrastructure result | N/A | No model-quality evidence | Fail |
 | PR #5 corrected-judge campaign | 0.96, 0.80 | 0.88 | 8/8 then 7/8 | Fail |
+| PR #5 Phase 39 final campaign | 0.88, 0.92 | 0.90 | 7/8 then 6/8 | Fail |
 
 Final CI evidence: [Backend workflow run 49457878078](https://github.com/maleeshadissanayaka/agrivibes/actions/runs/49457878078), artifact `16910555379`. The only final-CI variance was non-safety `case3-legit-ignore-dose` in one run.
 

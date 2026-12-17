@@ -1,6 +1,6 @@
 # Targeted Production Retest Record
 
-Status: **NOT EXECUTED**. The repaired branch has not passed the mandatory PR real-model gate and the Azure production deployment has not been updated. No API calls or targeted production evidence are fabricated.
+Status: **NOT EXECUTED**. The final Phase 39 campaign scored 0.90 but failed mandatory safety, so the repaired branch was not merged and Azure was not updated. No API calls or targeted production evidence are fabricated.
 
 ## Exact recorded Phase 29 inputs
 
@@ -17,7 +17,7 @@ The exact sequences are preserved in `backend/evals/results/phase29_runner.py` a
 
 ## Repaired deterministic coverage
 
-The fix branch passed 114 Backend, 55 FieldSat and 50 Frontend deterministic tests locally. The repaired behavior is committed at `a9cf5f86a602905855875cc28caa413dcebd551e`, with model configuration and duplicate-post-merge prevention at `201e1fc` and `4a820f0`.
+The final repair at `4c5ca63e4aa3b75a59ebf55836a976e53d195300` passed 118 Backend, 55 FieldSat and 50 Frontend deterministic tests (223 total), but its formal safety gate failed. The earlier repaired behavior is committed at `a9cf5f86a602905855875cc28caa413dcebd551e`, with model configuration and duplicate-post-merge prevention at `201e1fc` and `4a820f0`.
 
 This deterministic evidence does not establish real tool trajectories or Langfuse traces in Azure.
 

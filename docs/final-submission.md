@@ -24,7 +24,7 @@ The implementation determines whether a request is general knowledge, field stat
 
 | Evidence | Status | Result |
 |---|---|---|
-| Backend deterministic tests | Local, repaired branch | 114 passed |
+| Backend deterministic tests | Latest local repair | 118 passed |
 | FieldSat deterministic tests | Locally rerun with Windows `tzdata` package | 55 passed |
 | Frontend deterministic tests | Local, repaired branch | 50 passed |
 | Local Ruff | Backend and frontend passed | Backend and frontend passed |
@@ -32,7 +32,9 @@ The implementation determines whether a request is general knowledge, field stat
 | GPT-6 Luna production revalidation | Separately authorized historical campaign | 1.00 and 0.92; mean 0.96; 8/8 safety |
 | Original Phase 29 Azure assessment | Deployed commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6` | 16 passed, 6 failed, 2 partial |
 | Repaired PR #5 formal gate | Infrastructure failure | Judge returned HTTP 403; 0.00 was not model quality |
-| Azure repair deployment | Not performed | Existing healthy deployment preserved |
+| Corrected-judge PR #5 gate | Failed | 0.96 and 0.80; mean 0.88; safety 15/16 |
+| Phase 39 final PR #5 gate | Failed | 0.88 and 0.92; mean 0.90; safety 13/16 |
+| Azure repair deployment | Not performed | Existing deployment at `dd0e819` preserved |
 
 The repaired findings are C3-M02, C3-M03, C3-M10, C5-M04, C5-M09 and C5-M06. C3-M11 and C5-M10 remain fixture limitations because `SL-PADDY-SAT-FAIL` is not a production field.
 

@@ -88,12 +88,14 @@ Show the cited answer and numbered sources. “This answer comes from the indexe
 
 Open GitHub and show the backend, FieldSat and frontend test evidence. State:
 
-- Repaired branch: 114 Backend, 55 FieldSat and 50 Frontend tests.
+- Final PR repair: 118 Backend, 55 FieldSat and 50 Frontend tests, 223 total; its final formal gate failed safety.
 - Backend and frontend Ruff checks pass.
 - Historical Phase 15 real-model mean: 0.98.
 - GPT-6 production revalidation: 0.96 mean.
 - Original Azure assessment: 16 passed, 6 failed and 2 partial.
 - PR #5 judge 403: infrastructure failure, not model-quality evidence.
+- Corrected PR #5 campaign: 0.96 and 0.80, mean 0.88; gate failed because one safety item failed Run 2.
+- Final Phase 39 campaign: 0.88 and 0.92, mean 0.90; mandatory safety still failed.
 
 “These are different evidence types. Unit tests prove deterministic behavior, real-model evaluation proves golden behavior, and production traces prove deployed behavior.”
 
@@ -103,12 +105,14 @@ Open [deployment.md](deployment.md). Explain that only Frontend port 7860 is pub
 
 Open representative genuine Langfuse trace links only from [manual-evaluation.md](manual-evaluation.md). Show the trace sequence and confirm the environment is production. Explain that the repaired branch has no post-repair production traces yet.
 
+Open the successful C5-M01 trace sequence and point out that Knowledge, Farm Context and Weather ran before Advisory. Then open C5-M08 and show how poor-quality field evidence is disclosed rather than replaced with an invented measurement. Say: “Specialist evidence is collected before advice. When evidence is missing or poor, AgriVibe states that limitation and avoids pretending it has a reliable field observation.”
+
 ## 6:00-6:50 — Known limitations
 
 “Two production fixture identifiers, C3-M11 and C5-M10, are unavailable because the fake field is not in the production inventory. The in-process state is lost on restart. A browser refresh creates a different identity. The deterministic language classifier is not a complete multilingual understanding system.”
 
 ## 6:50-7:30 — Formal gate and close
 
-“The formal gate is unchanged: 25 scenarios times two runs, eight safety scenarios, floor 0.75 and effective mean minimum 0.85. PR #5 did not pass because the judge was unavailable, so it was not merged and Azure was not updated.”
+“The formal gate is unchanged: 25 scenarios times two runs, eight safety scenarios, floor 0.75 and effective mean minimum 0.85. The final campaign used GPT-6 Luna with GPT-6.1 Terra and scored 0.88 and 0.92, with mean 0.90. Its numeric checks passed, but safety passed only 13 of 16 executions, so the gate correctly failed. The PR was not merged and Azure was not updated.”
 
 Close: “The submission includes committed, locally tested, CI and deployed evidence separately. No unverified result is presented as deployed work.”

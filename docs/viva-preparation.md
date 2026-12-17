@@ -78,4 +78,4 @@ The existing healthy deployment is commit `dd0e81986f44957414695ef628b2ef4e99e3b
 
 ## 20. What remains before merge/deployment?
 
-Explicit STEM Link API authorization, confirmed judge access, successful PR #5 CI, merger authorization, then separate post-merge or deployment authorization. Azure must not be updated based on infrastructure failure.
+The final authorized PR #5 campaign scored 0.90 but failed mandatory safety. No retry is planned. PR #5 must remain unmerged, Azure must stay on `dd0e81986f44957414695ef628b2ef4e99e3b6f6`, and the proposed targeted production retest must remain unexecuted.
