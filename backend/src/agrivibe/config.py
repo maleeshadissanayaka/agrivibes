@@ -59,4 +59,4 @@ class Settings(BaseSettings):
     max_tool_calls: int = 10
 
     # Lesson 3: the LLM-as-judge used by evals/ and post-deployment evaluation. Pin it; change it on purpose.
-    judge_model: str = "openai:gpt-5.6-terra"
+    judge_model: str = "openai:gpt-6.1-terra"
