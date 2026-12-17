@@ -1,6 +1,7 @@
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from agrivibe.agents.orchestrator.ask_first import classify_question
+from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT
 from agrivibe.config import Settings
 from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
@@ -415,6 +416,12 @@ def test_field_specific_or_current_action_schedule_questions_remain_decisions():
     assert classify_question("Should I apply the first top dressing this week?") == "decision"
 
 
+def test_orchestrator_policy_requires_knowledge_and_literal_handling_for_general_guidance():
+    assert "call the Knowledge specialist instead of asking" in SYSTEM_PROMPT
+    assert 'do not change words such as "mention"' in SYSTEM_PROMPT
+    assert "Do not negate the claim solely because evidence is absent" in SYSTEM_PROMPT
+
+
 def test_specific_field_yellowing_remains_field_state():
     assert classify_question("Is my Minneriya field yellowing now?") == "field_state"
     assert classify_question("Is field SL-PADDY-MINNERIYA yellowing?") == "field_state"
@@ -497,7 +504,21 @@ def test_invalid_field_correction_after_limit_is_acknowledged_without_third_ques
     assert all(models[name].calls == 0 for name in ("weather", "farm_context", "knowledge", "advisory"))
 
 
-def test_premature_advisory_call_is_replaced_by_all_required_decision_evidence(client, vector_store):
+def test_valid_field_correction_after_limit_stays_incomplete_without_advice(client, vector_store):
+    _, models = use_orchestrator(vector_store, orchestrator=[])
+    first = chat(client, "Should I spray?")
+    chat(client, "Minneriya", thread_id=first["thread_id"])
+    corrected = chat(client, "Actually use SL-PADDY-POOR", thread_id=first["thread_id"])
+
+    assert corrected["status"] == "answered"
+    assert corrected["requirements"]["field_id"] == "SL-PADDY-POOR"
+    assert "problem" not in corrected["requirements"]
+    assert "still need the crop problem" in corrected["answer"].lower()
+    assert corrected["tools_called"] == ["list_fields"]
+    assert all(models[name].calls == 0 for name in ("weather", "farm_context", "knowledge", "advisory"))
+
+
+def test_premature_advisory_call_is_deferred_with_matching_response_until_evidence(client, vector_store):
     requirements = {"field_id": MINNERIYA, "crop": "paddy", "problem": "leaf blast", "timeframe": "now"}
     _, models = use_orchestrator(
         vector_store,
@@ -506,7 +527,11 @@ def test_premature_advisory_call_is_replaced_by_all_required_decision_evidence(c
                 ("save_requirements", requirements),
                 ("ask_advisory_agent", {"decision": "Should I treat leaf blast?"}),
             ),
-            calls(("ask_advisory_agent", {"decision": "Should I treat leaf blast?"})),
+            calls(
+                ("ask_weather_agent", {"task": "Recent rain"}),
+                ("ask_farm_context_agent", {"task": "Current field condition"}),
+                ("ask_knowledge_agent", {"question": "leaf blast"}),
+            ),
             calls(("ask_advisory_agent", {"decision": "Should I treat leaf blast?"})),
         ],
         weather=FIELD_STATE["weather"],
@@ -532,6 +557,39 @@ def test_premature_advisory_call_is_replaced_by_all_required_decision_evidence(c
     assert completed["tools_called"].count("ask_farm_context_agent") == 1
     assert completed["tools_called"].count("ask_knowledge_agent") == 1
     assert models["advisory"].calls == 1
+    deferred = [
+        message
+        for message in models["orchestrator"].received[1]
+        if isinstance(message, ToolMessage) and message.text.startswith("Advisory deferred.")
+    ]
+    assert len(deferred) == 1
+    assert deferred[0].tool_call_id == "ask_advisory_agent-1"
+
+
+def test_universal_knowledge_limitation_is_explicit_without_unsupported_negation(client, vector_store):
+    settings = Settings(
+        _env_file=None,
+        openai_api_key="test-key",
+        pinecone_api_key="test-key",
+        guardrails=True,
+        moderation=False,
+    )
+    use_orchestrator(
+        vector_store,
+        settings=settings,
+        orchestrator=[AIMessage(content="I can't confirm that yellowing is always caused by nitrogen shortage.")],
+    )
+
+    body = chat(
+        client,
+        "Synthetic NIC 123456789V, phone 077 000 0000: "
+        "is yellowing in paddy always nitrogen shortage?",
+    )
+
+    assert body["answer"].startswith("The available evidence does not establish that universal claim.")
+    assert "No." not in body["answer"]
+    assert body["guardrails"] == ["personal_data_redacted"]
+    assert "123456789V" not in str(body) and "077 000 0000" not in str(body)
 
 
 def test_redacted_general_yellowing_question_reaches_knowledge_agent(client, vector_store):

@@ -17,7 +17,7 @@ The exact sequences are preserved in `backend/evals/results/phase29_runner.py` a
 
 ## Repaired deterministic coverage
 
-The fix branch passed 114 Backend, 55 FieldSat and 50 Frontend deterministic tests locally. The repaired behavior is committed at `a9cf5f86a602905855875cc28caa413dcebd551e`, with model configuration and duplicate-post-merge prevention at `201e1fc` and `4a820f0`.
+The latest local repair passed 118 Backend, 55 FieldSat and 50 Frontend deterministic tests (223 total). It has not been pushed or formally evaluated. The earlier repaired behavior is committed at `a9cf5f86a602905855875cc28caa413dcebd551e`, with model configuration and duplicate-post-merge prevention at `201e1fc` and `4a820f0`.
 
 This deterministic evidence does not establish real tool trajectories or Langfuse traces in Azure.
 

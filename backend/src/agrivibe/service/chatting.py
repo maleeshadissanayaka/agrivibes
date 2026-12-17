@@ -3,7 +3,7 @@ import logging
 from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext
@@ -35,7 +35,18 @@ def tools_called(messages: list[BaseMessage]) -> list[str]:
         The tool names. A specialist's own tool calls are not here: they stay inside
         the specialist's run.
     """
-    return [call["name"] for message in messages if isinstance(message, AIMessage) for call in message.tool_calls]
+    deferred = {
+        message.tool_call_id
+        for message in messages
+        if isinstance(message, ToolMessage) and message.text.startswith("Advisory deferred.")
+    }
+    return [
+        call["name"]
+        for message in messages
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls
+        if call["id"] not in deferred
+    ]
 
 
 class ThreadOwnershipError(Exception):

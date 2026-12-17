@@ -120,7 +120,7 @@ cd fieldsat; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 cd frontend; uv run --no-sync pytest -q -p no:cacheprovider; cd ..
 ```
 
-The repaired branch has Backend 114, FieldSat 55 and Frontend 50 passing tests: **219 tests**. Backend and frontend Ruff checks pass locally. CI also runs Ruff for each service, a repository secret scan and Docker Compose image builds.
+The latest local safety-gate repair has Backend 118, FieldSat 55 and Frontend 50 passing tests: **223 tests**. Backend Ruff and repository integrity checks pass locally. This latest repair remains unpushed and has no formal-evaluation result yet.
 
 ## Golden evaluation
 

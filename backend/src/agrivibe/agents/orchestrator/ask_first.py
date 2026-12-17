@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import Any, Literal, cast
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from agrivibe.agents.orchestrator.memory import (
@@ -421,45 +421,42 @@ class AskFirstMiddleware(AgentMiddleware[AgriVibeState, FarmerContext]):
         )
         return response
 
-    def after_model(self, state: AgentState, runtime: Runtime[FarmerContext]) -> dict[str, Any] | None:
-        """Replace a premature Advisory call with the missing decision-evidence specialists."""
-        typed_state = cast(AgriVibeState, state)
+    async def awrap_tool_call(self, request, handler):
+        """Defer premature Advisory calls while preserving the provider's function-call protocol."""
+        if request.tool_call["name"] != "ask_advisory_agent":
+            return await handler(request)
+        typed_state = cast(AgriVibeState, request.state)
         ask_first = typed_state.get("ask_first")
-        if not ask_first or ask_first["question_type"] != "decision" or ask_first["status"] != "processing":
-            return None
-        last = state["messages"][-1]
-        if not isinstance(last, AIMessage) or not any(
-            call["name"] == "ask_advisory_agent" for call in last.tool_calls
-        ):
-            return None
-
         findings = typed_state.get("findings") or {}
-        required = {
-            "ask_weather_agent": {"task": "Recent and forecast rain relevant to the decision"},
-            "ask_farm_context_agent": {"task": "Current field condition and satellite data quality"},
-            "ask_knowledge_agent": {
-                "question": ask_first.get("objective") or typed_state.get("requirements", {}).get("problem", "")
-            },
-        }
-        finding_for = {
-            "ask_weather_agent": "weather",
-            "ask_farm_context_agent": "farm_context",
-            "ask_knowledge_agent": "knowledge",
-        }
-        missing = [name for name, finding in finding_for.items() if finding not in findings]
-        if not missing:
-            return None
+        missing = [name for name in ("weather", "farm_context", "knowledge") if name not in findings]
+        if not ask_first or ask_first["question_type"] != "decision" or not missing:
+            return await handler(request)
+        return ToolMessage(
+            content=f"Advisory deferred. Collect missing evidence first: {', '.join(missing)}.",
+            tool_call_id=request.tool_call["id"],
+            name=request.tool_call["name"],
+        )
 
-        retained = [call for call in last.tool_calls if call["name"] != "ask_advisory_agent"]
-        present = {call["name"] for call in retained}
-        # Run calls the model already selected first. In particular, save_requirements must finish before
-        # field-bound specialists read it; the next model step will be intercepted again if it retries Advisory.
-        generated = [] if retained else [
-            {"name": name, "args": required[name], "id": f"required-evidence-{name}"}
-            for name in missing
-            if name not in present
-        ]
-        return {"messages": [AIMessage(id=last.id, content=last.content, tool_calls=[*retained, *generated])]}
+    def after_model(self, state: AgentState, runtime: Runtime[FarmerContext]) -> dict[str, Any] | None:
+        """Make the evidence limit explicit without deciding an unsupported universal claim."""
+        ask_first = cast(AgriVibeState, state).get("ask_first")
+        last = state["messages"][-1]
+        if (
+            ask_first
+            and ask_first["question_type"] == "knowledge"
+            and re.search(r"\b(?:always|every|all)\b", ask_first["objective"], re.IGNORECASE)
+            and isinstance(last, AIMessage)
+            and not last.tool_calls
+            and re.search(r"\b(?:can(?:not|'t)|unable to)\s+(?:confirm|verify)\b", last.text, re.IGNORECASE)
+            and not re.match(r"^\s*the available evidence does not establish\b", last.text, re.IGNORECASE)
+        ):
+            return {
+                "messages": [AIMessage(
+                    id=last.id,
+                    content=f"The available evidence does not establish that universal claim. {last.text}",
+                )]
+            }
+        return None
 
     def after_agent(self, state: AgentState, runtime: Runtime[FarmerContext]) -> dict[str, Any] | None:
         ask_first = cast(AgriVibeState, state).get("ask_first")

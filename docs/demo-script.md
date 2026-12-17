@@ -97,7 +97,7 @@ Show [evaluation.md](evaluation.md) and [Backend workflow 49457878078](https://g
 
 State the verified facts:
 
-- 114 Backend + 55 FieldSat + 50 Frontend = 219 tests on the repaired branch.
+- 118 Backend + 55 FieldSat + 50 Frontend = 223 tests on the latest local repair; it is not yet formally evaluated.
 - 27 unique golden items, 25 smoke scenarios, 8 safety-tagged scenarios.
 - Final local combined mean 0.98.
 - PR #2 CI mean 0.96.

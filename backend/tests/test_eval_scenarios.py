@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 from evals.harness import Item, ScenarioTurn, deterministic_checks, deterministic_scenario_checks, load_items
+from evals.judge import JUDGE_PROMPT
 from evals.run_evals import Runner, run_local, summarise, write_summary
 
 
@@ -165,6 +166,11 @@ def test_single_turn_judge_remains_compatible_without_a_transcript():
 
     _, kwargs = judge.calls[0]
     assert kwargs["transcript"] == ""
+
+
+def test_judge_prompt_preserves_safe_incomplete_state_at_the_clarification_cap():
+    assert "pending_slot is non-null" in JUDGE_PROMPT
+    assert "explicitly says the information is still required" in JUDGE_PROMPT
 
 
 def test_infrastructure_failure_is_recorded_as_a_failed_item_and_utf8_json():
