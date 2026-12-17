@@ -1,6 +1,6 @@
 # AgriVibe architecture
 
-These diagrams describe commit `a3031244f047a1ecc6e05930823dad6e0fb39d06`. Solid arrows are runtime calls; dotted arrows are optional tracing or external evidence flows.
+These diagrams describe the current implementation. Solid arrows are runtime calls; dotted arrows are optional tracing or external evidence flows. The last assessed Azure deployment is commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`; the repaired fix branch was not deployed because its final mandatory safety gate failed.
 
 ## 1. Overall system
 

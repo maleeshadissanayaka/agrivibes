@@ -1,5 +1,7 @@
 # AgriVibe assignment extensions
 
+Final verification status: both extensions pass deterministic coverage within the 223-test repository suite, but the final PR real-model campaign failed mandatory safety. The implementation is therefore not merged or deployed, and historical deployed evidence remains tied to commit `dd0e81986f44957414695ef628b2ef4e99e3b6f6`.
+
 ## Case 3 — Safety Net
 
 ### Problem
